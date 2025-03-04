@@ -39,6 +39,9 @@ async def on_message(message):
                 await message.channel.send('Invalid command. Use !spam <amount> <message>')
         await message.channel.send(spam(message.content,5))
     if message.content.startswith('!meme'):
-        await message.channel.send(get_meme())
+        meme_url = get_meme()
+        embed = discord.Embed(title="Random Meme")
+        embed.set_image(url=meme_url)
+        await message.channel.send(embed=embed)
 token= os.getenv('secret_key')
 client.run(token)
