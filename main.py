@@ -1,17 +1,43 @@
+
 import discord
 from discord.ext import commands
 import os
+import traceback
 
-client = commands.Bot(command_prefix='! ', intents=discord.Intents.all())
-token = os.environ['secret_key']
+# Set up intents properly
+intents = discord.Intents.default()
+intents.message_content = True
+intents.members = True
 
+# Create bot with proper intents
+client = commands.Bot(command_prefix='! ', intents=intents)
+
+# Get token from environment variables
+token = os.environ.get('secret_key')
 
 @client.event
 async def on_ready():
-    print('We have logged in as {0.user}'.format(client))
-
+    print(f'We have logged in as {client.user}')
+    print(f'Bot is in {len(client.guilds)} servers')
+    
+@client.event
+async def on_error(event, *args, **kwargs):
+    print(f'Error in {event}:')
+    traceback.print_exc()
 
 @client.command()
 async def hello(ctx):
     await ctx.send("Hello!")
-client.run(token)
+    print(f"Sent hello message to {ctx.author}")
+
+# Run the bot with error handling
+try:
+    if not token:
+        print("ERROR: Discord token not found. Make sure 'secret_key' is set in your environment variables.")
+    else:
+        client.run(token)
+except discord.errors.LoginFailure:
+    print("ERROR: Invalid Discord token. Please check your token and try again.")
+except Exception as e:
+    print(f"ERROR: An unexpected error occurred: {e}")
+    traceback.print_exc()
