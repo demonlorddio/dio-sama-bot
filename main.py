@@ -1,58 +1,43 @@
 
 import discord
-from discord.ext import commands
 import os
-import traceback
-
-# Set up intents properly
-intents = discord.Intents.default()
+import requests
+import json
+from commands import coin_flip,get_quote,get_meme,spam
+intents=discord.Intents.default()
 intents.message_content = True
 intents.members = True
 
-# Create bot with proper intents
-client = commands.Bot(command_prefix='!', intents=intents)
-
-# Get token from environment variables
-token = os.environ.get('secret_key')
-if not token:
-    print("WARNING: 'secret_key' environment variable not found!")
-    print("Please set your Discord bot token as a secret named 'secret_key'")
-else:
-    print("Token found in environment variables")
-
+client = discord.Client(intents=intents)
 @client.event
+
 async def on_ready():
-    print(f'We have logged in as {client.user}')
-    print(f'Bot is in {len(client.guilds)} servers')
-    
-@client.event
-async def on_error(event, *args, **kwargs):
-    print(f'Error in {event}:')
-    traceback.print_exc()
-    
+    print('We have logged in as {0.user}'.format(client))
 @client.event
 async def on_message(message):
     if message.author == client.user:
         return
-        
-    print(f"Message received: {message.content} from {message.author}")
-    
-    # This is needed to make commands work
-    await client.process_commands(message)
-
-@client.command()
-async def hello(ctx):
-    await ctx.send("Hello!")
-    print(f"Sent hello message to {ctx.author}")
-
-# Run the bot with error handling
-try:
-    if not token:
-        print("ERROR: Discord token not found. Make sure 'secret_key' is set in your environment variables.")
-    else:
-        client.run(token)
-except discord.errors.LoginFailure:
-    print("ERROR: Invalid Discord token. Please check your token and try again.")
-except Exception as e:
-    print(f"ERROR: An unexpected error occurred: {e}")
-    traceback.print_exc()
+    if message.content.startswith('!quote'):
+        quote = get_quote()
+        await message.channel.send(quote)    
+    if message.content.startswith('hello'):
+        await message.channel.send('Hello!')
+    elif message.content.startswith('hm'):
+        await message.channel.send(f'{message.content}m')
+    if message.content.startswith('!flip'):
+        await message.channel.send(coin_flip())
+    if message.content.startswith('!spam'):
+        if message.content.startswith('!spam'):
+            try:
+                amount, text = message.content.split(' ')[1:]
+                amount = int(amount)
+                text=str(text)
+                for _ in range(amount):
+                    await message.channel.send(text)
+            except ValueError:
+                await message.channel.send('Invalid command. Use !spam <amount> <message>')
+        await message.channel.send(spam(message.content,5))
+    if message.content.startswith('!meme'):
+        await message.channel.send(get_meme())
+token= os.getenv('secret_key')
+client.run(token)
