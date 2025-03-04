@@ -10,10 +10,15 @@ intents.message_content = True
 intents.members = True
 
 # Create bot with proper intents
-client = commands.Bot(command_prefix='! ', intents=intents)
+client = commands.Bot(command_prefix='!', intents=intents)
 
 # Get token from environment variables
 token = os.environ.get('secret_key')
+if not token:
+    print("WARNING: 'secret_key' environment variable not found!")
+    print("Please set your Discord bot token as a secret named 'secret_key'")
+else:
+    print("Token found in environment variables")
 
 @client.event
 async def on_ready():
@@ -24,6 +29,16 @@ async def on_ready():
 async def on_error(event, *args, **kwargs):
     print(f'Error in {event}:')
     traceback.print_exc()
+    
+@client.event
+async def on_message(message):
+    if message.author == client.user:
+        return
+        
+    print(f"Message received: {message.content} from {message.author}")
+    
+    # This is needed to make commands work
+    await client.process_commands(message)
 
 @client.command()
 async def hello(ctx):
