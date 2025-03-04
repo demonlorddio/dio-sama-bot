@@ -10,7 +10,14 @@ def get_quote():
   quote = json_data[0]['q'] + " -" + json_data[0]['a']
   return (quote)
 def get_meme():
-  response=requests.get("https://meme-api.com/gimme")
-  json_data=json.loads(response.text)
-  meme=json_data['url']
-  return meme
+  try:
+    response = requests.get("https://meme-api.com/gimme")
+    json_data = json.loads(response.text)
+    if 'url' in json_data:
+      return json_data['url']
+    elif 'message' in json_data:
+      return f"Error: {json_data['message']}"
+    else:
+      return "Could not retrieve meme. API response format changed."
+  except Exception as e:
+    return f"Error retrieving meme: {str(e)}"
