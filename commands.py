@@ -11,7 +11,7 @@ def get_quote():
   return (quote)
 def get_meme():
   try:
-    response = requests.get("https://meme-api.com/gimme")
+    response = requests.get("https://api.memegen.link/images/buzz/memes/memes_everywhere.webp")
     json_data = json.loads(response.text)
     if 'url' in json_data:
       return json_data['url']
