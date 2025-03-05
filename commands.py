@@ -12,30 +12,18 @@ def get_quote():
 def get_meme():
   # List of fallback meme URLs in case APIs fail
   fallback_memes = [
-    "https://i.imgur.com/A7yBSGc.jpeg",
-    "https://i.imgur.com/YbGSbJB.jpeg",
-    "https://i.imgur.com/QxZ76wA.jpeg",
-    "https://i.imgur.com/oUAVTc2.jpeg",
-    "https://i.imgur.com/OKaRIBS.jpeg"
+    "https://i.imgur.com/fdweMbO.mp4",
+    "https://i.imgur.com/zo8IKJd.mp4",
+    "https://i.imgur.com/G7Bm13Z.png",
+    "https://i.imgur.com/sra2cOC.mp4",
+    "https://i.imgur.com/PCiQSbl.jpeg"
   ]
-  
-  try:
-    # First try the Reddit meme API
-    response = requests.get("https://meme-api.herokuapp.com/gimme")
-    json_data = json.loads(response.text)
-    if 'url' in json_data:
-      return json_data['url']
-    
-    # If that fails, try another API
-    response = requests.get("https://api.imgflip.com/get_memes")
-    json_data = json.loads(response.text)
-    if 'data' in json_data and 'memes' in json_data['data'] and len(json_data['data']['memes']) > 0:
-      random_meme = random.choice(json_data['data']['memes'])
-      if 'url' in random_meme:
-        return random_meme['url']
-    
-    # If all APIs fail, return a fallback meme
-    return random.choice(fallback_memes)
-  except Exception as e:
-    # On any error, return a fallback meme
-    return random.choice(fallback_memes)
+  return random_meme['url']
+
+
+
+def new_meme(link):
+  return (f'New meme added: {link}')
+  fallback_memes.append(link)
+def avatar(user):
+  return user.avatar_url

@@ -3,7 +3,7 @@ import discord
 import os
 import requests
 import json
-from commands import coin_flip,get_quote,get_meme,spam
+from commands import coin_flip,get_quote,get_meme,spam,new_meme,avatar
 intents=discord.Intents.default()
 intents.message_content = True
 intents.members = True
@@ -42,6 +42,20 @@ async def on_message(message):
         meme_url = get_meme()
         embed = discord.Embed(title="Random Meme")
         embed.set_image(url=meme_url)
+        await message.channel.send(embed=embed)
+    if message.content.startswith('!newmeme'):
+        try:
+            link = message.content.split(' ')[1]
+            await message.channel.send(new_meme(link))
+        except IndexError:
+            await message.channel.send('Invalid command. Use !newmeme <link>')
+    if message.content.startswith('!av'):
+        try:
+            user = message.mentions[0]
+        except IndexError:
+            user = message.author
+        embed = discord.Embed(title=f"{user.name}'s Avatar")
+        embed.set_image(url=avatar(user))
         await message.channel.send(embed=embed)
 token= os.getenv('secret_key')
 client.run(token)
