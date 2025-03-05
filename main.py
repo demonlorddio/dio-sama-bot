@@ -57,5 +57,6 @@ async def on_message(message):
         embed = discord.Embed(title=f"{user.name}'s Avatar")
         embed.set_image(url=avatar(user))
         await message.channel.send(embed=embed)
+
 token= os.getenv('secret_key')
 client.run(token)

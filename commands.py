@@ -26,4 +26,4 @@ def new_meme(link):
   return (f'New meme added: {link}')
   fallback_memes.append(link)
 def avatar(user):
-  return user.avatar_url
+  return user.avatar.url
