@@ -27,3 +27,13 @@ def new_meme(link):
   fallback_memes.append(link)
 def avatar(user):
   return user.avatar.url
+
+async def chamarify(user, guild):
+  # Gives a role to the mentioned user
+  import discord
+  role = discord.utils.get(guild.roles, name="dalit(sc/st)")
+  if role:
+    await user.add_roles(role)
+    return f"Added role 'dalit(sc/st)' to {user.name}"
+  else:
+    return f"Role 'dalit(sc/st)' not found"

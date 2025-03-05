@@ -3,7 +3,7 @@ import discord
 import os
 import requests
 import json
-from commands import coin_flip,get_quote,get_meme,spam,new_meme,avatar
+from commands import coin_flip,get_quote,get_meme,spam,new_meme,avatar,chamarify
 intents=discord.Intents.default()
 intents.message_content = True
 intents.members = True
@@ -57,6 +57,14 @@ async def on_message(message):
         embed = discord.Embed(title=f"{user.name}'s Avatar")
         embed.set_image(url=avatar(user))
         await message.channel.send(embed=embed)
+        
+    if message.content.startswith('!chamarify'):
+        try:
+            user = message.mentions[0]
+            result = await chamarify(user, message.guild)
+            await message.channel.send(result)
+        except IndexError:
+            await message.channel.send('Please mention a user to chamarify. Use !chamarify @username')
 
 token= os.getenv('secret_key')
 client.run(token)
