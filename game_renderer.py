@@ -287,27 +287,17 @@ def render_game_board(state: GameState) -> Image.Image:
             sx = start_x + i * (shell_w + gap)
             sy = cyl_y
 
-            # Try loading shell image
             if revealed[i]:
-                shell_key = "shell_live" if chambers[i] == 1 else "shell_blank"
+                color = SHELL_LIVE if chambers[i] == 1 else SHELL_BLANK
+                dot = (255, 180, 180) if chambers[i] == 1 else (180, 180, 255)
             else:
-                shell_key = "shell_unknown"
-            shell_img = _load_asset(f"{shell_key}.png", "misc", (shell_w, shell_h))
-
-            if shell_img is not None:
-                img.paste(shell_img, (sx, sy), shell_img)
-            else:
-                if revealed[i]:
-                    color = SHELL_LIVE if chambers[i] == 1 else SHELL_BLANK
-                    dot = (255, 180, 180) if chambers[i] == 1 else (180, 180, 255)
-                else:
-                    color = SHELL_UNKNOWN
-                    dot = (70, 72, 90)
-                _draw_rounded_rect(draw, (sx, sy, sx + shell_w, sy + shell_h), 4, color, SHELL_BORDER, 1)
-                draw.ellipse(
-                    (sx + shell_w // 2 - 4, sy + 8, sx + shell_w // 2 + 4, sy + 16),
-                    fill=dot
-                )
+                color = SHELL_UNKNOWN
+                dot = (70, 72, 90)
+            _draw_rounded_rect(draw, (sx, sy, sx + shell_w, sy + shell_h), 4, color, SHELL_BORDER, 1)
+            draw.ellipse(
+                (sx + shell_w // 2 - 4, sy + 8, sx + shell_w // 2 + 4, sy + 16),
+                fill=dot
+            )
 
         # Arrow on next shell
         arrow_x = start_x + (n - 1) * (shell_w + gap) + shell_w + 6
@@ -350,12 +340,8 @@ def render_game_board(state: GameState) -> Image.Image:
     sy += 28
     for i in range(state.p1_max_hp):
         bx = sb_cx - (state.p1_max_hp * 16) + i * 32
-        bolt_img = _load_asset("hp_bolt_on.png" if i < state.p1_hp else "hp_bolt_off.png", "misc", (28, 28))
-        if bolt_img is not None:
-            img.paste(bolt_img, (bx, sy), bolt_img)
-        else:
-            color = BOLT_ON if i < state.p1_hp else BOLT_OFF
-            draw.text((bx + 14, sy + 4), "⚡", fill=color, font=font_bolt, anchor="mt")
+        color = BOLT_ON if i < state.p1_hp else BOLT_OFF
+        draw.text((bx + 14, sy + 4), "⚡", fill=color, font=font_bolt, anchor="mt")
     sy += 48
     draw.line((SIDEBAR_X + 15, sy, WIDTH - 25, sy), fill=BORDER, width=1)
     sy += 20
@@ -365,12 +351,8 @@ def render_game_board(state: GameState) -> Image.Image:
     sy += 28
     for i in range(state.p2_max_hp):
         bx = sb_cx - (state.p2_max_hp * 16) + i * 32
-        bolt_img = _load_asset("hp_bolt_on.png" if i < state.p2_hp else "hp_bolt_off.png", "misc", (28, 28))
-        if bolt_img is not None:
-            img.paste(bolt_img, (bx, sy), bolt_img)
-        else:
-            color = BOLT_ON if i < state.p2_hp else BOLT_OFF
-            draw.text((bx + 14, sy + 4), "⚡", fill=color, font=font_bolt, anchor="mt")
+        color = BOLT_ON if i < state.p2_hp else BOLT_OFF
+        draw.text((bx + 14, sy + 4), "⚡", fill=color, font=font_bolt, anchor="mt")
     sy += 48
     draw.line((SIDEBAR_X + 15, sy, WIDTH - 25, sy), fill=BORDER, width=1)
     sy += 20
