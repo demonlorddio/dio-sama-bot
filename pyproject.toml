@@ -1,11 +1,11 @@
 [project]
-name = "python-template"
-version = "0.1.0"
-description = ""
+name = "freebuff-discord-bot"
+version = "1.0.0"
+description = "A Discord bot with games, moderation, and fun commands"
 authors = ["Your Name <you@example.com>"]
 requires-python = ">=3.11"
 dependencies = [
     "discord-py>=2.5.1",
     "requests>=2.32.3",
-    "spam>=0.7.1.0",
+    "python-dotenv>=0.19.0",
 ]

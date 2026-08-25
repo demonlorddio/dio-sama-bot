@@ -1,3 +1,29 @@
+
+# Environment variables
+.env
+token.txt
+*.env
+
+# Backups
+backup_*/
+
+
+# Logs
+discord_bot.log
+discord_bot_service.log
+*.log
+
+# Build files
+.buildozer/
+bin/
+dist/
+build/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
@@ -148,6 +174,9 @@ dmypy.json
 
 # pytype static type analyzer
 .pytype/
+
+# Freebuff
+.freebuff/
 
 # Cython debug symbols
 cython_debug/
