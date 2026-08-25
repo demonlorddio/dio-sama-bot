@@ -1,87 +1,81 @@
-"""Game board image renderer for Buckshot Roulette.
+"""Game board image renderer for Buckshot Roulette — Table layout.
 
-Generates a full visual game board as a PIL Image:
-  - Player names + HP bars
-  - Anonymous cylinder with shell states
-  - Inventory display
-  - Turn indicator + buffs
-  - Round info
-
-Usage:
-    img = render_game_board(state)
-    img.save("board.png")
+Layout inspired by the actual Buckshot Roulette game:
+  - Center: Shotgun image + cylinder shells
+  - Top scattered: Dealer's power-ups (orange cards)
+  - Bottom scattered: Player's power-ups (cyan cards)
+  - Right sidebar: Round info, player names, HP bolts
 """
 
 from PIL import Image, ImageDraw, ImageFont
 import os
 import io
+import math
+import random
 
-# ---- Dimensions -----------------------------------------------------------
-WIDTH = 800
-HEIGHT = 520
+# ---- Canvas ---------------------------------------------------------------
+WIDTH = 1100
+HEIGHT = 650
+
+# ---- Table area (left ~80%) ------------------------------------------------
+TABLE_W = 860
+TABLE_H = HEIGHT
+
+# ---- Sidebar (right ~20%) --------------------------------------------------
+SIDEBAR_X = TABLE_W + 10
+SIDEBAR_W = WIDTH - SIDEBAR_X - 10
 
 # ---- Colors ---------------------------------------------------------------
-BG = (15, 15, 35)            # dark navy background
-PANEL_BG = (30, 30, 60)      # slightly lighter panel
-BORDER = (60, 60, 100)       # subtle border
-TEXT_WHITE = (230, 230, 240)
-TEXT_DIM = (140, 140, 170)
-TEXT_YELLOW = (254, 231, 92)
+BG = (12, 12, 25)
+TABLE_BG = (18, 18, 38)
+SIDEBAR_BG = (22, 25, 45)
+BORDER = (50, 55, 80)
+BORDER_LIGHT = (70, 75, 100)
+
+TEXT_WHITE = (235, 235, 245)
+TEXT_DIM = (120, 120, 155)
+TEXT_YELLOW = (255, 210, 60)
+TEXT_ORANGE = (255, 160, 50)
 TEXT_RED = (237, 66, 69)
 TEXT_GREEN = (87, 242, 135)
-TEXT_ORANGE = (255, 165, 0)
+TEXT_CYAN = (80, 200, 230)
 TEXT_BLURPLE = (88, 101, 242)
 
-SHELL_LIVE_COLOR = (237, 66, 69)     # red
-SHELL_BLANK_COLOR = (88, 101, 242)   # blurple
-SHELL_UNKNOWN_COLOR = (50, 50, 75)   # dark gray
-SHELL_BORDER = (80, 80, 120)
+# Dealer power-up card colors (warm)
+DEALER_CARD_BG = (60, 50, 30)
+DEALER_CARD_BORDER = (200, 160, 40)
+DEALER_CARD_TEXT = (255, 210, 80)
 
-HP_BAR_BG = (40, 40, 65)
-HP_BAR_FULL = (87, 242, 135)    # green
-HP_BAR_MID = (254, 231, 92)     # yellow
-HP_BAR_LOW = (237, 66, 69)      # red
+# Player power-up card colors (cool)
+PLAYER_CARD_BG = (25, 50, 65)
+PLAYER_CARD_BORDER = (60, 160, 200)
+PLAYER_CARD_TEXT = (100, 210, 240)
 
-ITEM_COLORS = {
-    "magnifier": (255, 200, 50),
-    "phone": (100, 200, 255),
-    "cigar": (180, 120, 60),
-    "beer": (200, 170, 50),
-    "knife": (220, 60, 60),
-    "handcuffs": (150, 150, 180),
-    "sawed": (180, 140, 80),
-}
+# Shell colors
+SHELL_LIVE = (220, 55, 55)
+SHELL_BLANK = (70, 100, 180)
+SHELL_UNKNOWN = (45, 48, 65)
+SHELL_BORDER = (90, 95, 120)
 
-ITEM_EMOJI = {
-    "magnifier": "🔍",
-    "phone": "📱",
-    "cigar": "🚬",
-    "beer": "🍺",
-    "knife": "🔪",
-    "handcuffs": "⛓",
-    "sawed": "🪚",
-}
+# HP bolt
+BOLT_ON = (255, 210, 50)
+BOLT_OFF = (50, 50, 70)
 
-ITEM_NAMES = {
-    "magnifier": "PEEK",
-    "phone": "REVEAL",
-    "cigar": "+1HP",
-    "beer": "EJECT",
-    "knife": "x2",
-    "handcuffs": "SKIP",
-    "sawed": "SHUFFLE",
-}
+# Gun colors
+GUN_BODY = (65, 68, 85)
+GUN_BARREL = (55, 58, 75)
+GUN_ACCENT = (90, 95, 115)
+GUN_DETAIL = (45, 48, 65)
 
 
 def _get_font(size):
-    """Get a monospace or sans-serif font. Falls back to default if unavailable."""
     font_paths = [
-        "C:/Windows/Fonts/consola.ttf",     # Windows Consolas
-        "C:/Windows/Fonts/segoeui.ttf",      # Windows Segoe UI
-        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",  # Linux
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/System/Library/Fonts/Menlo.ttc",   # macOS
-        "/System/Library/Fonts/Helvetica.ttc",
+        "C:/Windows/Fonts/consola.ttf",
+        "C:/Windows/Fonts/segoeui.ttf",
+        "C:/Windows/Fonts/segoeuib.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/System/Library/Fonts/Menlo.ttc",
     ]
     for path in font_paths:
         if os.path.exists(path):
@@ -92,228 +86,309 @@ def _get_font(size):
     return ImageFont.load_default()
 
 
-def _draw_rounded_rect(draw, bbox, radius, fill, outline=None):
-    """Draw a rounded rectangle."""
-    x0, y0, x1, y1 = bbox
-    draw.rounded_rectangle(bbox, radius=radius, fill=fill, outline=outline)
+def _draw_rounded_rect(draw, bbox, radius, fill, outline=None, width=1):
+    draw.rounded_rectangle(bbox, radius=radius, fill=fill, outline=outline, width=width)
 
 
-def _hp_bar_color(ratio):
-    """Return HP bar color based on remaining ratio."""
-    if ratio > 0.5:
-        return HP_BAR_FULL
-    elif ratio > 0.25:
-        return HP_BAR_MID
-    else:
-        return HP_BAR_LOW
+def _draw_shotgun(draw, cx, cy, scale=1.0):
+    """Draw a stylized top-down shotgun in the center."""
+    s = scale
+    # Barrel (two parallel lines)
+    barrel_w = int(200 * s)
+    barrel_h = int(16 * s)
+    bx0 = cx - barrel_w // 2
+    by0 = cy - barrel_h // 2
+    _draw_rounded_rect(draw, (bx0, by0, bx0 + barrel_w, by0 + barrel_h), 4, GUN_BARREL, GUN_ACCENT, 2)
+
+    # Barrel holes (two tubes)
+    hole_r = int(5 * s)
+    for dx in [-int(6 * s), int(6 * s)]:
+        draw.ellipse(
+            (bx0 + int(10 * s) + dx - hole_r, cy - hole_r,
+             bx0 + int(10 * s) + dx + hole_r, cy + hole_r),
+            fill=GUN_DETAIL
+        )
+
+    # Receiver (body)
+    rec_w = int(120 * s)
+    rec_h = int(50 * s)
+    rx0 = bx0 + barrel_w - int(10 * s)
+    ry0 = cy - rec_h // 2
+    _draw_rounded_rect(draw, (rx0, ry0, rx0 + rec_w, ry0 + rec_h), 6, GUN_BODY, GUN_ACCENT, 2)
+
+    # Trigger guard
+    tg_x = rx0 + int(40 * s)
+    tg_y = ry0 + rec_h
+    tg_w = int(30 * s)
+    tg_h = int(20 * s)
+    draw.arc(
+        (tg_x, tg_y, tg_x + tg_w, tg_y + tg_h * 2),
+        0, 180, fill=GUN_ACCENT, width=2
+    )
+
+    # Stock
+    st_w = int(60 * s)
+    st_h = int(35 * s)
+    sx0 = rx0 + rec_w - int(5 * s)
+    sy0 = cy - st_h // 2
+    _draw_rounded_rect(draw, (sx0, sy0, sx0 + st_w, sy0 + st_h), 4, GUN_BODY, GUN_ACCENT, 2)
+
+    # Ejection port
+    ep_x = rx0 + int(15 * s)
+    ep_y = ry0 + int(8 * s)
+    ep_w = int(25 * s)
+    ep_h = int(12 * s)
+    _draw_rounded_rect(draw, (ep_x, ep_y, ep_x + ep_w, ep_y + ep_h), 3, GUN_DETAIL)
+
+
+def _draw_bolts(draw, x, y, current, max_hp, label, font_bolt, font_name, color_accent):
+    """Draw HP as lightning bolts with a label."""
+    # Label
+    draw.text((x, y), label, fill=TEXT_WHITE, font=font_name)
+    # Bolts row
+    bolt_y = y + 28
+    for i in range(max_hp):
+        bx = x + i * 32
+        if i < current:
+            color = BOLT_ON
+            symbol = "⚡"
+        else:
+            color = BOLT_OFF
+            symbol = "⚡"
+        draw.text((bx + 8, bolt_y), symbol, fill=color, font=font_bolt, anchor="mt")
+
+
+def _scatter_positions(n, area_x0, area_y0, area_w, area_h, card_w, card_h, seed=0):
+    """Generate scattered but non-overlapping card positions within an area."""
+    rng = random.Random(seed)
+    positions = []
+    attempts = 0
+    while len(positions) < n and attempts < 200:
+        x = rng.randint(area_x0, area_x0 + area_w - card_w)
+        y = rng.randint(area_y0, area_y0 + area_h - card_h)
+        # Check overlap
+        ok = True
+        for px, py in positions:
+            if abs(x - px) < card_w + 8 and abs(y - py) < card_h + 8:
+                ok = False
+                break
+        if ok:
+            positions.append((x, y))
+        attempts += 1
+    # Fallback: grid positions if scatter fails
+    while len(positions) < n:
+        col = len(positions) % 4
+        row = len(positions) // 4
+        x = area_x0 + col * (card_w + 12)
+        y = area_y0 + row * (card_h + 12)
+        positions.append((x, y))
+    return positions
 
 
 class GameState:
-    """Simple data container for the renderer."""
+    """Data container for the renderer."""
 
     def __init__(self):
         self.round_num = 1
         self.max_rounds = 3
-        self.current_turn = ""          # display name of whose turn
+        self.current_turn = ""
 
-        # Player 1
-        self.p1_name = "Player 1"
+        self.p1_name = "Player"
         self.p1_hp = 2
         self.p1_max_hp = 2
-        self.p1_powerups = []           # list of powerup string IDs
+        self.p1_powerups = []
         self.p1_knife_active = False
 
-        # Player 2 (or "Dealer")
         self.p2_name = "Dealer"
         self.p2_hp = 2
         self.p2_max_hp = 2
         self.p2_powerups = []
         self.p2_knife_active = False
 
-        # Cylinder
-        self.chambers = []              # list of SHELL_LIVE / SHELL_BLANK
-        self.revealed = []              # parallel bool list
+        self.chambers = []
+        self.revealed = []
 
-        # Buffs
-        self.p1_cuffs_on_p2 = 0         # p2 skips N turns
-        self.p2_cuffs_on_p1 = 0         # p1 skips N turns
+        self.p1_cuffs_on_p2 = 0
+        self.p2_cuffs_on_p1 = 0
 
-        # Footer text
         self.footer = ""
 
 
 def render_game_board(state: GameState) -> Image.Image:
-    """Render a full game board image from the current game state."""
+    """Render the full game board with table layout."""
     img = Image.new("RGB", (WIDTH, HEIGHT), BG)
     draw = ImageDraw.Draw(img)
 
-    font_title = _get_font(22)
-    font_name = _get_font(18)
-    font_hp = _get_font(16)
+    font_title = _get_font(20)
+    font_name = _get_font(16)
+    font_bolt = _get_font(24)
     font_small = _get_font(13)
-    font_shell = _get_font(14)
-    font_item = _get_font(11)
+    font_card = _get_font(11)
+    font_shell = _get_font(18)
+    font_label = _get_font(12)
+    font_sidebar = _get_font(22)
 
-    y = 15
+    # ---- Table background -------------------------------------------------
+    _draw_rounded_rect(draw, (8, 8, TABLE_W - 8, TABLE_H - 8), 12, TABLE_BG, BORDER, 2)
 
-    # ---- Title bar --------------------------------------------------------
-    _draw_rounded_rect(draw, (10, y, WIDTH - 10, y + 40), 8, PANEL_BG, BORDER)
-    title = f"BUCKSHOT ROULETTE  —  Round {state.round_num}/{state.max_rounds}"
-    draw.text((WIDTH // 2, y + 20), title, fill=TEXT_YELLOW, font=font_title, anchor="mm")
+    # ---- Dealer label (top center of table) -------------------------------
+    draw.text((TABLE_W // 2, 35), f"▾ {state.p2_name}", fill=TEXT_ORANGE, font=font_name, anchor="mm")
 
-    turn_color = TEXT_GREEN if state.current_turn == state.p1_name else TEXT_ORANGE
-    turn_text = f"▶ {state.current_turn}'s turn"
-    draw.text((WIDTH - 30, y + 20), turn_text, fill=turn_color, font=font_name, anchor="rm")
-    y += 55
+    # ---- Dealer power-ups (scattered across top area) ----------------------
+    if state.p2_powerups:
+        positions = _scatter_positions(
+            len(state.p2_powerups),
+            40, 55, TABLE_W - 80, 100,
+            65, 50, seed=42
+        )
+        for i, (item, (px, py)) in enumerate(zip(state.p2_powerups, positions)):
+            _draw_rounded_rect(draw, (px, py, px + 65, py + 50), 6, DEALER_CARD_BG, DEALER_CARD_BORDER, 2)
+            draw.text((px + 32, py + 18), item[:4].upper(), fill=DEALER_CARD_TEXT, font=font_card, anchor="mm")
+            if item == "knife" and state.p2_knife_active:
+                draw.text((px + 32, py + 35), "ACTIVE", fill=TEXT_YELLOW, font=font_card, anchor="mm")
 
-    # ---- HP bars ----------------------------------------------------------
-    hp_y = y
-    hp_height = 50
+    # ---- Center: Shotgun + Cylinder ---------------------------------------
+    center_y = TABLE_H // 2
 
-    # Player 1
-    _draw_rounded_rect(draw, (10, hp_y, WIDTH // 2 - 15, hp_y + hp_height), 8, PANEL_BG, BORDER)
-    draw.text((25, hp_y + 12), state.p1_name, fill=TEXT_WHITE, font=font_name)
-    p1_ratio = state.p1_hp / max(state.p1_max_hp, 1)
-    bar_x0, bar_y0 = 25, hp_y + 32
-    bar_x1 = WIDTH // 2 - 35
-    bar_y1 = bar_y0 + 14
-    _draw_rounded_rect(draw, (bar_x0, bar_y0, bar_x1, bar_y1), 5, HP_BAR_BG)
-    if state.p1_hp > 0:
-        fill_w = int((bar_x1 - bar_x0) * p1_ratio)
-        _draw_rounded_rect(draw, (bar_x0, bar_y0, bar_x0 + fill_w, bar_y1), 5, _hp_bar_color(p1_ratio))
-    hp_text = f"{state.p1_hp}/{state.p1_max_hp}"
-    draw.text((bar_x1 + 8, bar_y0 + 7), hp_text, fill=TEXT_WHITE, font=font_hp, anchor="lm")
+    # Shotgun
+    _draw_shotgun(draw, TABLE_W // 2 - 60, center_y - 20, scale=1.2)
 
-    # Player 2
-    _draw_rounded_rect(draw, (WIDTH // 2 + 15, hp_y, WIDTH - 10, hp_y + hp_height), 8, PANEL_BG, BORDER)
-    draw.text((WIDTH // 2 + 30, hp_y + 12), state.p2_name, fill=TEXT_WHITE, font=font_name)
-    p2_ratio = state.p2_hp / max(state.p2_max_hp, 1)
-    bar2_x0 = WIDTH // 2 + 30
-    bar2_x1 = WIDTH - 50
-    _draw_rounded_rect(draw, (bar2_x0, bar_y0, bar2_x1, bar_y1), 5, HP_BAR_BG)
-    if state.p2_hp > 0:
-        fill_w2 = int((bar2_x1 - bar2_x0) * p2_ratio)
-        _draw_rounded_rect(draw, (bar2_x0, bar_y0, bar2_x0 + fill_w2, bar_y1), 5, _hp_bar_color(p2_ratio))
-    hp_text2 = f"{state.p2_hp}/{state.p2_max_hp}"
-    draw.text((bar2_x1 + 8, bar_y0 + 7), hp_text2, fill=TEXT_WHITE, font=font_hp, anchor="lm")
+    # Gun outline glow
+    _draw_rounded_rect(draw, (TABLE_W // 2 - 180, center_y - 80, TABLE_W // 2 + 120, center_y + 70), 10, None, (180, 50, 50), 2)
 
-    y += hp_height + 20
-
-    # ---- Cylinder ---------------------------------------------------------
-    cyl_y = y
-    cyl_height = 120
-    _draw_rounded_rect(draw, (10, cyl_y, WIDTH - 10, cyl_y + cyl_height), 8, PANEL_BG, BORDER)
-    draw.text((WIDTH // 2, cyl_y + 15), "CYLINDER", fill=TEXT_DIM, font=font_small, anchor="mt")
-
+    # Cylinder shells (below gun)
+    cyl_y = center_y + 100
     chambers = state.chambers
     revealed = state.revealed
     n = len(chambers)
     if n > 0:
-        shell_size = 48
-        gap = 12
-        total_w = n * shell_size + (n - 1) * gap
-        start_x = (WIDTH - total_w) // 2
-        shell_cy = cyl_y + 65
+        shell_w = 22
+        shell_h = 55
+        gap = 8
+        total_w = n * shell_w + (n - 1) * gap
+        start_x = (TABLE_W - total_w) // 2
+
+        # Shell container
+        _draw_rounded_rect(
+            draw,
+            (start_x - 15, cyl_y - 10, start_x + total_w + 15, cyl_y + shell_h + 10),
+            6, (25, 25, 45), BORDER, 1
+        )
 
         for i in range(n):
-            sx = start_x + i * (shell_size + gap)
-            sy = shell_cy - shell_size // 2
+            sx = start_x + i * (shell_w + gap)
+            sy = cyl_y
 
             if revealed[i]:
-                if chambers[i] == 1:  # SHELL_LIVE
-                    color = SHELL_LIVE_COLOR
-                    label = "●"
-                    label_color = (255, 200, 200)
+                if chambers[i] == 1:
+                    color = SHELL_LIVE
+                    dot_color = (255, 180, 180)
                 else:
-                    color = SHELL_BLANK_COLOR
-                    label = "○"
-                    label_color = (200, 200, 255)
+                    color = SHELL_BLANK
+                    dot_color = (180, 180, 255)
             else:
-                color = SHELL_UNKNOWN_COLOR
-                label = "?"
-                label_color = TEXT_DIM
+                color = SHELL_UNKNOWN
+                dot_color = (80, 80, 100)
 
-            # Draw shell
-            _draw_rounded_rect(draw, (sx, sy, sx + shell_size, sy + shell_size), 8, color, SHELL_BORDER)
-            draw.text((sx + shell_size // 2, sy + shell_size // 2), label, fill=label_color, font=font_shell, anchor="mm")
+            # Shell body (vertical rectangle)
+            _draw_rounded_rect(draw, (sx, sy, sx + shell_w, sy + shell_h), 4, color, SHELL_BORDER, 1)
+            # Shell dot indicator
+            dot_r = 4
+            draw.ellipse(
+                (sx + shell_w // 2 - dot_r, sy + 8, sx + shell_w // 2 + dot_r, sy + 8 + dot_r * 2),
+                fill=dot_color
+            )
 
-            # Arrow on last shell (next to fire)
-            if i == n - 1:
-                arrow_x = sx + shell_size + 4
-                draw.text((arrow_x, shell_cy), "▶", fill=TEXT_YELLOW, font=font_shell, anchor="lm")
+        # Arrow pointing to last shell (next to fire)
+        arrow_x = start_x + (n - 1) * (shell_w + gap) + shell_w + 8
+        draw.text((arrow_x, cyl_y + shell_h // 2), "▶", fill=TEXT_YELLOW, font=font_shell, anchor="lm")
 
-    y += cyl_height + 20
-
-    # ---- Inventories ------------------------------------------------------
-    inv_y = y
-    inv_height = 80
-    _draw_rounded_rect(draw, (10, inv_y, WIDTH // 2 - 15, inv_y + inv_height), 8, PANEL_BG, BORDER)
-    _draw_rounded_rect(draw, (WIDTH // 2 + 15, inv_y, WIDTH - 10, inv_y + inv_height), 8, PANEL_BG, BORDER)
-
-    draw.text((25, inv_y + 8), f"{state.p1_name}'s Items", fill=TEXT_DIM, font=font_small)
-    draw.text((WIDTH // 2 + 30, inv_y + 8), f"{state.p2_name}'s Items", fill=TEXT_DIM, font=font_small)
-
-    # P1 items
+    # ---- Player power-ups (scattered across bottom area) -------------------
     if state.p1_powerups:
-        item_x = 25
-        item_y = inv_y + 28
-        for item in state.p1_powerups[:7]:  # max 7 visible
-            color = ITEM_COLORS.get(item, TEXT_DIM)
-            name = ITEM_NAMES.get(item, "?")
-            _draw_rounded_rect(draw, (item_x, item_y, item_x + 48, item_y + 38), 5, color)
-            draw.text((item_x + 24, item_y + 12), name, fill=(255, 255, 255), font=font_item, anchor="mm")
-            # Knife indicator
+        positions = _scatter_positions(
+            len(state.p1_powerups),
+            40, TABLE_H - 180, TABLE_W - 80, 100,
+            65, 50, seed=99
+        )
+        for i, (item, (px, py)) in enumerate(zip(state.p1_powerups, positions)):
+            _draw_rounded_rect(draw, (px, py, px + 65, py + 50), 6, PLAYER_CARD_BG, PLAYER_CARD_BORDER, 2)
+            draw.text((px + 32, py + 18), item[:4].upper(), fill=PLAYER_CARD_TEXT, font=font_card, anchor="mm")
             if item == "knife" and state.p1_knife_active:
-                draw.text((item_x + 24, item_y + 28), "ACTIVE", fill=TEXT_YELLOW, font=font_item, anchor="mm")
-            item_x += 56
-    else:
-        draw.text((25, inv_y + 40), "—", fill=TEXT_DIM, font=font_hp, anchor="lt")
+                draw.text((px + 32, py + 35), "ACTIVE", fill=TEXT_YELLOW, font=font_card, anchor="mm")
 
-    # P2 items
-    if state.p2_powerups:
-        item_x = WIDTH // 2 + 30
-        item_y = inv_y + 28
-        for item in state.p2_powerups[:7]:
-            color = ITEM_COLORS.get(item, TEXT_DIM)
-            name = ITEM_NAMES.get(item, "?")
-            _draw_rounded_rect(draw, (item_x, item_y, item_x + 48, item_y + 38), 5, color)
-            draw.text((item_x + 24, item_y + 12), name, fill=(255, 255, 255), font=font_item, anchor="mm")
-            if item == "knife" and state.p2_knife_active:
-                draw.text((item_x + 24, item_y + 28), "ACTIVE", fill=TEXT_YELLOW, font=font_item, anchor="mm")
-            item_x += 56
-    else:
-        draw.text((WIDTH // 2 + 30, inv_y + 40), "—", fill=TEXT_DIM, font=font_hp, anchor="lt")
+    # Player label (bottom center)
+    draw.text((TABLE_W // 2, TABLE_H - 35), f"▴ {state.p1_name}", fill=TEXT_CYAN, font=font_name, anchor="mm")
 
-    y += inv_height + 15
+    # ---- Sidebar ----------------------------------------------------------
+    _draw_rounded_rect(draw, (SIDEBAR_X, 10, WIDTH - 10, HEIGHT - 10), 10, SIDEBAR_BG, BORDER, 2)
 
-    # ---- Buffs / Flags ----------------------------------------------------
-    flags = []
+    sb_cx = SIDEBAR_X + SIDEBAR_W // 2
+    sy = 30
+
+    # Round number
+    draw.text((sb_cx, sy), f"ROUND {state.round_num}", fill=TEXT_YELLOW, font=font_sidebar, anchor="mt")
+    sy += 45
+
+    # Separator
+    draw.line((SIDEBAR_X + 20, sy, WIDTH - 30, sy), fill=BORDER_LIGHT, width=1)
+    sy += 20
+
+    # Player 1 info
+    draw.text((sb_cx, sy), state.p1_name, fill=TEXT_CYAN, font=font_name, anchor="mt")
+    sy += 30
+    # HP bolts
+    for i in range(state.p1_max_hp):
+        bx = sb_cx - (state.p1_max_hp * 16) + i * 32
+        color = BOLT_ON if i < state.p1_hp else BOLT_OFF
+        draw.text((bx + 8, sy), "⚡", fill=color, font=font_bolt, anchor="mt")
+    sy += 50
+
+    # Separator
+    draw.line((SIDEBAR_X + 20, sy, WIDTH - 30, sy), fill=BORDER_LIGHT, width=1)
+    sy += 20
+
+    # Dealer info
+    draw.text((sb_cx, sy), state.p2_name, fill=TEXT_ORANGE, font=font_name, anchor="mt")
+    sy += 30
+    for i in range(state.p2_max_hp):
+        bx = sb_cx - (state.p2_max_hp * 16) + i * 32
+        color = BOLT_ON if i < state.p2_hp else BOLT_OFF
+        draw.text((bx + 8, sy), "⚡", fill=color, font=font_bolt, anchor="mt")
+    sy += 50
+
+    # Separator
+    draw.line((SIDEBAR_X + 20, sy, WIDTH - 30, sy), fill=BORDER_LIGHT, width=1)
+    sy += 20
+
+    # Turn indicator
+    turn_color = TEXT_GREEN if state.current_turn == state.p1_name else TEXT_ORANGE
+    draw.text((sb_cx, sy), f"▶ {state.current_turn}", fill=turn_color, font=font_name, anchor="mt")
+    sy += 35
+
+    # Buffs
     if state.p1_knife_active:
-        flags.append(f"🔪 {state.p1_name}: next live = 2 dmg")
+        draw.text((sb_cx, sy), f"🔪 {state.p1_name}: x2", fill=TEXT_YELLOW, font=font_small, anchor="mt")
+        sy += 20
     if state.p2_knife_active:
-        flags.append(f"🔪 {state.p2_name}: next live = 2 dmg")
+        draw.text((sb_cx, sy), f"🔪 {state.p2_name}: x2", fill=TEXT_YELLOW, font=font_small, anchor="mt")
+        sy += 20
     if state.p1_cuffs_on_p2:
-        flags.append(f"⛓ {state.p2_name} skips {state.p1_cuffs_on_p2} turn(s)")
+        draw.text((sb_cx, sy), f"⛓ {state.p2_name} skips {state.p1_cuffs_on_p2}", fill=TEXT_YELLOW, font=font_small, anchor="mt")
+        sy += 20
     if state.p2_cuffs_on_p1:
-        flags.append(f"⛓ {state.p1_name} skips {state.p2_cuffs_on_p1} turn(s)")
+        draw.text((sb_cx, sy), f"⛓ {state.p1_name} skips {state.p2_cuffs_on_p1}", fill=TEXT_YELLOW, font=font_small, anchor="mt")
+        sy += 20
 
-    if flags:
-        flag_y = y
-        _draw_rounded_rect(draw, (10, flag_y, WIDTH - 10, flag_y + 20 + len(flags) * 18), 8, PANEL_BG, BORDER)
-        for fi, flag in enumerate(flags):
-            draw.text((25, flag_y + 10 + fi * 18), flag, fill=TEXT_YELLOW, font=font_small)
-        y = flag_y + 25 + len(flags) * 18
-
-    # ---- Footer -----------------------------------------------------------
-    footer_text = state.footer or "🔍 peek  📱 reveal  🚬 +1HP  🍺 eject  🔪 x2  ⛓ skip  🪚 shuffle"
-    _draw_rounded_rect(draw, (10, HEIGHT - 30, WIDTH - 10, HEIGHT - 5), 5, PANEL_BG)
-    draw.text((WIDTH // 2, HEIGHT - 17), footer_text, fill=TEXT_DIM, font=font_item, anchor="mm")
+    # Footer legend at bottom of sidebar
+    footer = state.footer or "🔍peek 📱reveal 🚬+1HP 🍺eject 🔪x2 ⛓skip 🪚shuffle"
+    # Wrap footer text
+    draw.text((sb_cx, HEIGHT - 40), footer, fill=TEXT_DIM, font=font_label, anchor="mt")
 
     return img
 
 
 def render_to_bytes(state: GameState, fmt="PNG") -> io.BytesIO:
-    """Render and return as a BytesIO buffer suitable for Discord File."""
+    """Render and return as a BytesIO buffer for Discord."""
     img = render_game_board(state)
     buf = io.BytesIO()
     img.save(buf, format=fmt)
