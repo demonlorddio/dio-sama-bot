@@ -616,31 +616,54 @@ GAMES = {
     'buckshot': buckshot.play_buckshot,
 }
 
-# Online (multiplayer) games: maps name -> (coroutine, needs_opponent)
+# Online (multiplayer) games: maps base name -> coroutine
 ONLINE_GAMES = {
     'buckshot': buckshot_online.play_buckshot_online,
 }
 
 
 async def game_dispatch(ctx, game: str = None):
-    """!game <name> — run a game. !game alone lists available games."""
+    """!game <name> [@player] — run a game. !game alone lists available games."""
     if game is None:
-        names = ', '.join(f'`!game {name}`' for name in sorted(GAMES.keys()))
+        solo = ', '.join(f'`!game {name}`' for name in sorted(GAMES.keys()))
+        online = ', '.join(f'`!game {name}_online @player`' for name in sorted(ONLINE_GAMES.keys()))
         embed = discord.Embed(
             title="Available games",
-            description=f"Pick one:\n{names}",
+            description=(
+                f"**Single player:**\n{solo}\n\n"
+                f"**Multiplayer:**\n{online}"
+            ),
             color=discord.Color.blue(),
         )
         await ctx.send(embed=embed)
         return
     key = game.lower()
-    if key not in GAMES:
-        names = ', '.join(f'`!game {name}`' for name in sorted(GAMES.keys()))
-        await ctx.send(
-            f"Unknown game: `{game}`. Try one of these: {names}"
-        )
+    # Check if it's an online variant (e.g. buckshot_online)
+    if key.endswith('_online'):
+        base = key[:-len('_online')]
+        if base in ONLINE_GAMES:
+            opponent = None
+            if ctx.message.mentions:
+                opponent = ctx.message.mentions[0]
+            if opponent is None or opponent == ctx.author:
+                await ctx.send(
+                    f"Mention a player to challenge! Example: `!game {base}_online @friend`"
+                )
+                return
+            if opponent.bot:
+                await ctx.send("You can't play against a bot! Mention a real player.")
+                return
+            await ONLINE_GAMES[base](ctx, opponent)
+            return
+    if key in GAMES:
+        await GAMES[key](ctx)
         return
-    await GAMES[key](ctx)
+    # Build helpful error message
+    all_names = sorted(set(list(GAMES.keys()) + [f'{n}_online' for n in ONLINE_GAMES.keys()]))
+    names = ', '.join(f'`!game {n}`' for n in all_names)
+    await ctx.send(
+        f"Unknown game: `{game}`. Try one of these: {names}"
+    )
 
 
 async def game_dispatch_online(ctx, game: str = None, opponent: discord.Member = None):
