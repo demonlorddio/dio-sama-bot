@@ -3,6 +3,8 @@ from discord.ext import commands
 import logging
 import asyncio
 import os
+import threading
+from http.server import HTTPServer, BaseHTTPRequestHandler
 from dotenv import load_dotenv
 
 # Load .env file (DISCORD_BOT_TOKEN lives there now — see .env.template)
@@ -86,8 +88,26 @@ async def close_bot():
     except Exception as e:
         logging.error(f"Error during bot shutdown: {e}")
 
+class HealthHandler(BaseHTTPRequestHandler):
+    """Tiny HTTP server to keep Render free tier alive."""
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/plain')
+        self.end_headers()
+        self.wfile.write(b'OK')
+    def log_message(self, format, *args):
+        pass  # suppress request logs
+
+def start_health_server():
+    port = int(os.getenv('PORT', 8080))
+    server = HTTPServer(('0.0.0.0', port), HealthHandler)
+    logging.info(f'Health check server running on port {port}')
+    server.serve_forever()
+
 def run_bot():
     """Run the Discord bot with reconnect enabled"""
+    # Start health check server in background thread (keeps Render alive)
+    threading.Thread(target=start_health_server, daemon=True).start()
     try:
         logging.info("Starting bot...")
         bot.run(token, reconnect=True)
