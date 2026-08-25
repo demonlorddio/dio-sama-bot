@@ -98,9 +98,9 @@ def test_timeout_penalty_actually_swaps():
 
 
 def test_all_powerups_present():
-    assert {bs.P_MAG, bs.P_CIGAR, bs.P_BEER, bs.P_KNIFE, bs.P_CUFFS, bs.P_SAWED} == \
-           set(bs.ALL_POWERUPS), "all 6 Buckshot powerups must be defined"
-    print("[OK] all 6 powerups defined: magnifier, cigar, beer, knife, handcuffs, sawed-off")
+    assert {bs.P_MAG, bs.P_PHONE, bs.P_CIGAR, bs.P_BEER, bs.P_KNIFE, bs.P_CUFFS, bs.P_SAWED} == \
+           set(bs.ALL_POWERUPS), "all 7 Buckshot powerups must be defined"
+    print("[OK] all 7 powerups defined: magnifier, phone, cigar, beer, knife, handcuffs, sawed-off")
 
 
 def main():

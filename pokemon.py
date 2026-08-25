@@ -5,6 +5,7 @@ import asyncio
 
 # Imported for the GAMES registry below.
 import buckshot
+import buckshot_online
 
 # How long narration/intro embeds linger before auto-deleting (seconds).
 NARRATION_TTL = 4.0
@@ -615,6 +616,11 @@ GAMES = {
     'buckshot': buckshot.play_buckshot,
 }
 
+# Online (multiplayer) games: maps name -> (coroutine, needs_opponent)
+ONLINE_GAMES = {
+    'buckshot': buckshot_online.play_buckshot_online,
+}
+
 
 async def game_dispatch(ctx, game: str = None):
     """!game <name> — run a game. !game alone lists available games."""
@@ -637,6 +643,28 @@ async def game_dispatch(ctx, game: str = None):
     await GAMES[key](ctx)
 
 
+async def game_dispatch_online(ctx, game: str = None, opponent: discord.Member = None):
+    """!game_online <name> @player — run a 2-player game."""
+    if game is None or opponent is None:
+        names = ', '.join(f'`!game_online {name}`' for name in sorted(ONLINE_GAMES.keys()))
+        embed = discord.Embed(
+            title="Online games",
+            description=f"Usage: `!game_online <name> @opponent`\nAvailable:\n{names}",
+            color=discord.Color.blue(),
+        )
+        await ctx.send(embed=embed)
+        return
+    key = game.lower()
+    if key not in ONLINE_GAMES:
+        names = ', '.join(f'`!game_online {name}`' for name in sorted(ONLINE_GAMES.keys()))
+        await ctx.send(
+            f"Unknown online game: `{game}`. Try: {names}"
+        )
+        return
+    await ONLINE_GAMES[key](ctx, opponent)
+
+
 def setup(bot):
     """Register the !game dispatcher command with the bot"""
     bot.add_command(commands.Command(game_dispatch, name='game'))
+    bot.add_command(commands.Command(game_dispatch_online, name='game_online'))

@@ -1,12 +1,5 @@
 """Buckshot Roulette — Discord port using real Buckshot Roulette rules.
 
-Reference: the actual game by Mike Klubnika. Source code for the desktop
-version you wrote is at C:/Users/dell/OneDrive/Documents/python games/
-buckshot roulette/game_exe.py; reference copy saved in backup_20260824_110614/
-as game_exe.py.REFERENCE_SOURCE.
-
-Real Buckshot Roulette rules (this file implements these, NOT your source):
-
 Turn logic (the ONLY case of an extra turn is blank-self):
   - Live shell at opponent  -> opponent -1 HP, turn passes to opponent
   - Live shell at self      -> you -1 HP,      turn passes to opponent
@@ -16,40 +9,20 @@ Turn logic (the ONLY case of an extra turn is blank-self):
 HP scaling:
   Round 1 = 2 HP, Round 2 = 4 HP, Round 3 = 5 HP.
 
-Powerups (6 total):
+Powerups (7 total):
   - Magnifying glass: peek the CURRENT (next-to-fire) shell.
-  - Cigar:           +1 HP, capped at the round's max HP.
-  - Beer:            eject the CURRENT shell without firing. The shell is
-                     discarded; if it was live, the dealer (if AI knows) just
-                     got lucky you didn't use it on them.
-  - Knife:           your NEXT live shot deals 2 damage instead of 1
-                     (single-use, consumed when you fire a live round).
-  - Handcuffs:       opponent skips their next turn. You go twice in a row.
-  - Sawed-off:       shuffle the cylinder (re-randomize remaining shells).
-                     Useful when you don't trust the order anymore.
+  - Phone:            reveal a RANDOM unrevealed shell in the cylinder.
+  - Cigar:            +1 HP, capped at the round's max HP.
+  - Beer:             eject the CURRENT shell without firing.
+  - Knife:            your NEXT live shot deals 2 damage instead of 1.
+  - Handcuffs:        opponent skips their next turn.
+  - Sawed-off:        shuffle the cylinder (re-randomize remaining shells).
+
+Cylinder is ANONYMOUS — shells appear as ⬛ (unknown).
+Use 🔍 magnifier to peek the current shell, or 📱 phone to reveal a random one.
 
 Items per round:
   Round 1 = 0 items, Round 2 = 2 items each, Round 3 = 4 items each.
-
-Dealer AI (smart):
-  - If holding a magnifier and the cylinder has shells, peek first.
-  - If the next shell is BLANK and dealer is the shooter: aim at SELF
-    (extra turn). Otherwise aim at PLAYER (no benefit either way,
-    but shooting the player is the right default).
-  - If the next shell is LIVE: aim at PLAYER.
-  - Use cigar when at 1 HP (or 2 HP in round 1).
-  - Use knife offensively (immediately, against the player).
-  - Use handcuffs when the player is low HP and the dealer has bad info.
-  - Use sawed-off only if the dealer peeked and saw an unfavorable shell,
-    OR if more than half the cylinder is unknown.
-  - Use beer to remove a known live shell (after peeking).
-
-Win condition:
-  - End of round, first to 0 HP loses the round.
-  - Win all 3 rounds -> "YOU SURVIVED."
-
-This file replaces an earlier wrong-rules port (backup_20260824_110614/
-buckshot.py.WRONG_RULES).
 """
 
 import random
@@ -62,15 +35,17 @@ INTRO_TTL = 4.0
 
 # ---- Powerup IDs -----------------------------------------------------------
 P_MAG = "magnifier"
+P_PHONE = "phone"
 P_CIGAR = "cigar"
 P_BEER = "beer"
 P_KNIFE = "knife"
 P_CUFFS = "handcuffs"
 P_SAWED = "sawed"
-ALL_POWERUPS = [P_MAG, P_CIGAR, P_BEER, P_KNIFE, P_CUFFS, P_SAWED]
+ALL_POWERUPS = [P_MAG, P_PHONE, P_CIGAR, P_BEER, P_KNIFE, P_CUFFS, P_SAWED]
 
 POWERUP_EMOJI = {
     P_MAG: "🔍",
+    P_PHONE: "📱",
     P_CIGAR: "🚬",
     P_BEER: "🍺",
     P_KNIFE: "🔪",
@@ -79,7 +54,8 @@ POWERUP_EMOJI = {
 }
 
 POWERUP_DESC = {
-    P_MAG: "Peek next shell",
+    P_MAG: "Peek current shell",
+    P_PHONE: "Reveal random shell",
     P_CIGAR: "+1 HP",
     P_BEER: "Eject current shell",
     P_KNIFE: "Next live shot deals 2",
@@ -98,17 +74,24 @@ async def narrate(ctx, text, color=discord.Color.default()):
 
 
 def hp_bar(hp, max_hp):
-    """⚡ for current HP, · for missing. Capped visually at the round's max."""
+    """⚡ for current HP, · for missing."""
     return "⚡" * max(0, hp) + "·" * max(0, max_hp - hp)
 
 
-def chamber_visual(chambers):
-    """Render cylinder. The shell that fires NEXT is on the right with a marker."""
+def chamber_visual(chambers, revealed):
+    """Render cylinder with anonymous shells.
+
+    Revealed shells show 🟥 (live) or 🦆 (blank).
+    Unknown shells show ⬛. The NEXT-to-fire shell is on the right with ➤.
+    """
     if not chambers:
         return "_(empty)_"
     parts = []
-    for shell in chambers:
-        parts.append("🟥" if shell == SHELL_LIVE else "🟦")
+    for i, shell in enumerate(chambers):
+        if revealed[i]:
+            parts.append("🟥" if shell == SHELL_LIVE else "🟦")
+        else:
+            parts.append("⬛")
     parts[-1] = f"➤{parts[-1]}"
     return " ".join(parts)
 
@@ -132,33 +115,15 @@ def items_per_round(round_num):
     return [0, 0, 2, 4][round_num]
 
 
-# ---- Turn logic (the only correct implementation) --------------------------
-#
-# The CURRENT player fires. After the shot resolves:
-#   - Live shell at opponent  -> opponent HP-- ; turn passes to opponent
-#   - Live shell at self      -> self HP--     ; turn passes to opponent
-#   - Blank shell at opponent -> no damage     ; turn passes to opponent
-#   - Blank shell at self     -> no damage     ; SAME player goes again
-#
-# Returns (damage_target, swap_turn) where damage_target is 'self', 'enemy',
-# or None (for blanks), and swap_turn is True/False.
-
 def resolve_shell(shell, target):
-    """Apply real Buckshot turn logic.
-
-    target is 'self' or 'enemy' (relative to the SHOOTER).
-    Returns (damage_to, swap):
-      damage_to = 'self' | 'enemy' | None
-      swap = True if turn passes, False if shooter goes again
-    """
+    """Apply real Buckshot turn logic."""
     if shell == SHELL_LIVE:
-        return target, True   # live always hits target, turn always swaps
+        return target, True
     else:
-        # blank: never deals damage
         if target == 'self':
-            return None, False  # shooter goes again
+            return None, False
         else:
-            return None, True   # blank at opponent, no damage, turn swaps
+            return None, True
 
 
 # ---------------------------------------------------------------------------
@@ -170,7 +135,7 @@ class ActionView(discord.ui.View):
     def __init__(self, author, has_powerups):
         super().__init__(timeout=30.0)
         self.author = author
-        self.choice = None  # 'self' / 'enemy' / 'powerup'
+        self.choice = None
         if not has_powerups:
             for item in self.children:
                 if getattr(item, 'custom_id', None) == 'powerup':
@@ -215,7 +180,7 @@ class PowerupView(discord.ui.View):
     def __init__(self, author, inventory):
         super().__init__(timeout=30.0)
         self.author = author
-        self.choice = None  # item name or 'skip'
+        self.choice = None
         for item in inventory:
             self.add_item(PowerupButton(item))
         self.add_item(SkipButton())
@@ -282,16 +247,13 @@ async def play_buckshot(ctx):
     player_powerups = []
     dealer_powerups = []
     chambers = []
+    revealed = []  # parallel bool list — True = shell type is known
 
-    # Knife flag: when True, the shooter's NEXT live shell deals 2 instead of 1.
     player_knife_active = False
     dealer_knife_active = False
-
-    # Handcuffs: when positive, the OPPONENT will skip this many turns.
     player_cuffs_on_dealer = 0
     dealer_cuffs_on_player = 0
 
-    # The persistent status embed (HP, chamber, inventory, whose turn).
     status_msg = None
 
     def whose_turn_label():
@@ -314,7 +276,7 @@ async def play_buckshot(ctx):
         )
         embed.add_field(
             name="Cylinder (next on the right)",
-            value=chamber_visual(chambers),
+            value=chamber_visual(chambers, revealed),
             inline=False,
         )
         pp = " ".join(
@@ -339,7 +301,7 @@ async def play_buckshot(ctx):
             inline=False,
         )
         embed.set_footer(
-            text="🔍 peek · 🚬 +1HP · 🍺 eject · 🔪 x2 next live · ⛓️ skip opp · 🪚 shuffle"
+            text="🔍 peek current · 📱 reveal random · 🚬 +1HP · 🍺 eject · 🔪 x2 live · ⛓️ skip · 🪚 shuffle"
         )
         return embed
 
@@ -361,8 +323,7 @@ async def play_buckshot(ctx):
                 status_msg = await ctx.send(embed=new_embed)
 
     # =======================================================================
-    # Inner helpers (closures over the state above)
-    # Defined here BEFORE the round loop so they exist when called.
+    # Inner helpers
     # =======================================================================
 
     async def apply_item(item, shooter):
@@ -372,23 +333,40 @@ async def play_buckshot(ctx):
             player_powerups, dealer_powerups, \
             player_knife_active, dealer_knife_active, \
             player_cuffs_on_dealer, dealer_cuffs_on_player, \
-            chambers
+            chambers, revealed
         inventory = player_powerups if shooter == 'player' else dealer_powerups
         if item not in inventory:
-            return  # already consumed (shouldn't happen)
+            return
         inventory.remove(item)
 
         verb = "You use" if shooter == 'player' else "Dealer uses"
 
         if item == P_MAG:
+            # Reveal the CURRENT (next-to-fire) shell = last element
             if chambers:
-                next_shell = chambers[-1]
-                if next_shell == SHELL_LIVE:
+                idx = len(chambers) - 1
+                revealed[idx] = True
+                if chambers[idx] == SHELL_LIVE:
                     await narrate(ctx, f"{verb} 🔍 — next shell is **LIVE**.", discord.Color.orange())
                 else:
                     await narrate(ctx, f"{verb} 🔍 — next shell is **BLANK**.", discord.Color.green())
             else:
                 await narrate(ctx, f"{verb} 🔍 — cylinder empty.", discord.Color.greyple())
+
+        elif item == P_PHONE:
+            # Reveal a random UNREVEALED shell
+            unrevealed = [i for i, r in enumerate(revealed) if not r]
+            if unrevealed:
+                idx = random.choice(unrevealed)
+                revealed[idx] = True
+                shell_type = "LIVE" if chambers[idx] == SHELL_LIVE else "BLANK"
+                pos = len(chambers) - idx  # position from next-to-fire (1 = current)
+                if pos == 1:
+                    await narrate(ctx, f"{verb} 📱 — the **current** shell is **{shell_type}**!", discord.Color.orange() if chambers[idx] == SHELL_LIVE else discord.Color.green())
+                else:
+                    await narrate(ctx, f"{verb} 📱 — shell #{pos} from firing is **{shell_type}**.", discord.Color.orange() if chambers[idx] == SHELL_LIVE else discord.Color.green())
+            else:
+                await narrate(ctx, f"{verb} 📱 — all shells already revealed!", discord.Color.greyple())
 
         elif item == P_CIGAR:
             target_hp = player_hp if shooter == 'player' else dealer_hp
@@ -398,23 +376,16 @@ async def play_buckshot(ctx):
                     player_hp = target_hp + 1
                 else:
                     dealer_hp = target_hp + 1
-                await narrate(
-                    ctx,
-                    f"{verb} 🚬 — +1 HP.",
-                    discord.Color.green(),
-                )
+                await narrate(ctx, f"{verb} 🚬 — +1 HP.", discord.Color.green())
             else:
                 await narrate(ctx, f"{verb} 🚬 — already at max HP.", discord.Color.yellow())
 
         elif item == P_BEER:
             if chambers:
                 ejected = chambers.pop()
+                revealed.pop()
                 kind = "live" if ejected == SHELL_LIVE else "blank"
-                await narrate(
-                    ctx,
-                    f"{verb} 🍺 — ejected the {kind} shell.",
-                    discord.Color.green(),
-                )
+                await narrate(ctx, f"{verb} 🍺 — ejected the {kind} shell.", discord.Color.green())
             else:
                 await narrate(ctx, f"{verb} 🍺 — cylinder empty.", discord.Color.greyple())
 
@@ -434,17 +405,19 @@ async def play_buckshot(ctx):
                 await narrate(ctx, f"{verb} ⛓️ — you skip next turn.", discord.Color.blurple())
 
         elif item == P_SAWED:
-            random.shuffle(chambers)
+            # Shuffle shells AND their revealed status together
+            combined = list(zip(chambers, revealed))
+            random.shuffle(combined)
+            chambers = [c for c, _ in combined]
+            revealed = [r for _, r in combined]
             await narrate(ctx, f"{verb} 🪚 — cylinder shuffled.", discord.Color.greyple())
 
     async def fire_shell(target, shooter):
-        """Fire the next shell. Returns the next 'current_player'.
-
-        target is 'self' or 'enemy' RELATIVE TO THE SHOOTER.
-        """
+        """Fire the next shell. Returns the next 'current_player'."""
         nonlocal \
             player_hp, dealer_hp, \
-            player_knife_active, dealer_knife_active
+            player_knife_active, dealer_knife_active, \
+            revealed
 
         if not chambers:
             await reload_mid_round()
@@ -452,12 +425,12 @@ async def play_buckshot(ctx):
                 return 'player' if shooter == 'dealer' else 'dealer'
 
         shell = chambers.pop()
+        revealed.pop()
         damage_to, swap = resolve_shell(shell, target)
         who = "You" if shooter == 'player' else "Dealer"
         target_word = "yourself" if target == 'self' else ("the dealer" if shooter == 'player' else "you")
 
         if shell == SHELL_LIVE:
-            # Determine damage: 1 normally, 2 if shooter has knife active.
             knife_active = (shooter == 'player' and player_knife_active) or \
                            (shooter == 'dealer' and dealer_knife_active)
             damage = 2 if knife_active else 1
@@ -478,7 +451,6 @@ async def play_buckshot(ctx):
                     discord.Color.red(),
                 )
             else:
-                # enemy
                 if shooter == 'player':
                     dealer_hp = max(0, dealer_hp - damage)
                 else:
@@ -489,7 +461,6 @@ async def play_buckshot(ctx):
                     discord.Color.red(),
                 )
         else:
-            # blank
             if target == 'self':
                 await narrate(
                     ctx,
@@ -503,73 +474,66 @@ async def play_buckshot(ctx):
                     discord.Color.greyple(),
                 )
 
-        # Resolve next player. Live on self -> still swaps (real Buckshot rule).
-        # Blank on self -> shooter goes again. Otherwise -> opponent's turn.
         next_player = ('dealer' if shooter == 'player' else 'player') if swap else shooter
         return next_player
 
     async def reload_mid_round():
         """Cylinder empty mid-round: refill and (round 2+) give new items."""
-        nonlocal chambers, player_powerups, dealer_powerups
+        nonlocal chambers, revealed, player_powerups, dealer_powerups
         chambers = refill_chambers()
+        revealed = [False] * len(chambers)
         n = items_per_round(round_num)
         if n > 0:
             player_powerups = (player_powerups + random.sample(ALL_POWERUPS, n))[:8]
             dealer_powerups = (dealer_powerups + random.sample(ALL_POWERUPS, n))[:8]
+        live_ct = chambers.count(SHELL_LIVE)
+        blank_ct = chambers.count(SHELL_BLANK)
         await ctx.send(
             embed=discord.Embed(
                 title="Cylinder reloaded",
                 description=(
-                    f"{chambers.count(SHELL_LIVE)} live, "
-                    f"{chambers.count(SHELL_BLANK)} blank."
+                    f"{live_ct} live, {blank_ct} blank — all unknown."
                 ),
                 color=discord.Color.dark_red(),
             ),
-            delete_after=INTRO_TTL,
+            delete_after=3.0,
         )
 
     # ----- Dealer AI ----------------------------------------------------
     async def dealer_ai_decide():
-        """Decide which item (if any) the dealer uses this turn.
-
-        Returns item name or None.
-        """
+        """Decide which item (if any) the dealer uses this turn."""
         nonlocal dealer_powerups
 
         # Priority 1: critical HP -> cigar.
         if dealer_hp <= 1 and P_CIGAR in dealer_powerups:
             return P_CIGAR
 
-        # Priority 2: peek to inform the rest of the turn.
-        # The magnifier is consumed (used from inventory via apply_item).
+        # Priority 2: peek current shell (magnifier).
         if P_MAG in dealer_powerups and chambers:
             return P_MAG
 
-        # Priority 3: knife to amplify damage. Use it BEFORE firing.
+        # Priority 3: reveal a random shell (phone) — useful early.
+        if P_PHONE in dealer_powerups and chambers:
+            unrevealed_count = sum(1 for r in revealed if not r)
+            if unrevealed_count >= 2:
+                return P_PHONE
+
+        # Priority 4: knife to amplify damage.
         if P_KNIFE in dealer_powerups and player_hp == 1:
-            # Player is one shot from death. Activate knife now.
             return P_KNIFE
 
-        # Priority 4: handcuffs if player is low.
+        # Priority 5: handcuffs if player is low.
         if P_CUFFS in dealer_powerups and player_hp <= 2:
             return P_CUFFS
 
         return None
 
     async def dealer_pick_target():
-        """Pick self/enemy target based on peek knowledge.
-
-        Without peek, default to opponent (deal damage). With peek:
-          - blank next + we have something to gain (knife/cuffs saved): aim self
-          - blank next + nothing saved: aim opponent (no gain either way)
-          - live next: aim opponent
-        """
+        """Pick self/enemy target. Reads the actual shell type (AI always knows)."""
         if not chambers:
             return 'enemy'
         next_shell = chambers[-1]
         if next_shell == SHELL_BLANK:
-            # Only worth self-aim if we have something saved (knife/cuffs) we
-            # want to use on a follow-up. Otherwise aim at player.
             has_saved_advantage = (
                 P_KNIFE in dealer_powerups
                 or P_CUFFS in dealer_powerups
@@ -577,7 +541,6 @@ async def play_buckshot(ctx):
             )
             return 'self' if has_saved_advantage else 'enemy'
         else:
-            # live next -> always aim opponent
             return 'enemy'
 
     # ----- Intro ------------------------------------------------------------
@@ -586,7 +549,9 @@ async def play_buckshot(ctx):
             title="BUCKSHOT ROULETTE",
             description=(
                 "**You vs The Dealer.** 3 rounds. Survive.\n\n"
-                "🔴 **Live** shells always deal damage and pass the turn.\n"
+                "The cylinder is **anonymous** — you can't see which shells are live or blank.\n"
+                "Use 🔍 **magnifier** to peek the current shell, or 📱 **phone** to reveal a random one.\n\n"
+                "🔴 **Live** shells deal damage and pass the turn.\n"
                 "🔵 **Blank** shells deal no damage. Only shooting yourself "
                 "with a blank gives you another turn.\n\n"
                 "First to 0 HP at end of round loses."
@@ -598,7 +563,7 @@ async def play_buckshot(ctx):
     await asyncio.sleep(1.0)
 
     # ----- Round loop -------------------------------------------------------
-    current_player = 'player'  # player always starts
+    current_player = 'player'
     round_over = False
 
     while round_num <= 3 and not round_over:
@@ -611,6 +576,7 @@ async def play_buckshot(ctx):
         dealer_cuffs_on_player = 0
 
         chambers = refill_chambers()
+        revealed = [False] * len(chambers)
         n = items_per_round(round_num)
         if n > 0:
             new_items = random.sample(ALL_POWERUPS, n)
@@ -618,17 +584,20 @@ async def play_buckshot(ctx):
             new_items = random.sample(ALL_POWERUPS, n)
             dealer_powerups = (dealer_powerups + list(new_items))[:8]
 
+        # Brief flash showing live/blank count (deleted quickly so players can't memorize)
+        live_ct = chambers.count(SHELL_LIVE)
+        blank_ct = chambers.count(SHELL_BLANK)
         await ctx.send(
             embed=discord.Embed(
                 title=f"Round {round_num} starts",
                 description=(
                     f"HP {max_hp}. "
-                    f"{chambers.count(SHELL_LIVE)} live, {chambers.count(SHELL_BLANK)} blank. "
+                    f"{live_ct} live, {blank_ct} blank — {len(chambers)} shells total. "
                     f"You start."
                 ),
                 color=discord.Color.dark_red(),
             ),
-            delete_after=INTRO_TTL,
+            delete_after=3.0,
         )
         await safe_edit_status()
 
@@ -677,19 +646,13 @@ async def play_buckshot(ctx):
                             "⏱️ You hesitated. Dealer takes a free shot at you.",
                             discord.Color.greyple(),
                         )
-                        # Penalty: dealer fires a shell at the player (real
-                        # Buckshot doesn't actually penalize timeouts, but
-                        # this keeps the game moving).
                         if chambers:
                             shell = chambers.pop()
+                            revealed.pop()
                             dmg_target, swap = resolve_shell(shell, 'enemy')
                             if dmg_target == 'enemy':
                                 player_hp = max(0, player_hp - 1)
-                                await narrate(
-                                    ctx,
-                                    "💥 Dealer fires — you take 1.",
-                                    discord.Color.red(),
-                                )
+                                await narrate(ctx, "💥 Dealer fires — you take 1.", discord.Color.red())
                             else:
                                 await narrate(ctx, "*click* blank.", discord.Color.greyple())
                         current_player = 'dealer'
@@ -714,7 +677,6 @@ async def play_buckshot(ctx):
                             item = pu_view.choice
                             await apply_item(item, shooter='player')
                             await safe_edit_status()
-                        # Whether used or skipped, fall through to target choice.
 
                 # Target choice
                 view = ActionView(ctx.author, has_powerups=bool(player_powerups) and round_num >= 2)
@@ -736,7 +698,6 @@ async def play_buckshot(ctx):
                     await safe_edit_status()
                     continue
                 if view.choice == 'powerup':
-                    # Edge case: empty inventory caught us.
                     await narrate(ctx, "You have no items.", discord.Color.greyple())
                     continue
 
@@ -747,18 +708,15 @@ async def play_buckshot(ctx):
 
             else:
                 # ----- Dealer's turn ---------------------------------
-                await asyncio.sleep(1.2)  # thinking pause
+                await asyncio.sleep(1.2)
 
-                # Smart AI: prefer to peek, then act optimally.
                 if round_num >= 2 and dealer_powerups:
                     choice = await dealer_ai_decide()
                     if choice is not None:
-                        # Use an item
                         item = choice
                         await apply_item(item, shooter='dealer')
                         await safe_edit_status()
 
-                # Now pick a target.
                 target = await dealer_pick_target()
                 if player_hp <= 0 or dealer_hp <= 0:
                     break
@@ -782,7 +740,7 @@ async def play_buckshot(ctx):
         if dealer_hp <= 0:
             round_num += 1
             if round_num > 3:
-                break  # all 3 rounds won, fall through to finale
+                break
             await ctx.send(
                 embed=discord.Embed(
                     title=f"🏆 You won round {round_num - 1}.",
