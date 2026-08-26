@@ -209,6 +209,48 @@ async def handle_guilds(request):
 
     return web.json_response({"guilds": guilds_data})
 
+async def handle_get_messages(request):
+    verify_jwt(request)
+    bot = request.app["bot"]
+    channel_id = request.query.get("channel_id")
+    limit = int(request.query.get("limit", 50))
+
+    if not channel_id:
+        return web.json_response({"error": "channel_id required"}, status=400)
+
+    try:
+        channel = bot.get_channel(int(channel_id))
+        if not channel:
+            channel = await bot.fetch_channel(int(channel_id))
+    except Exception as e:
+        return web.json_response({"error": f"Channel not found: {str(e)}"}, status=404)
+
+    try:
+        messages = []
+        async for msg in channel.history(limit=limit):
+            messages.append({
+                "id": str(msg.id),
+                "content": msg.content,
+                "author": {
+                    "id": str(msg.author.id),
+                    "name": msg.author.name,
+                    "display_name": msg.author.display_name,
+                    "avatar": str(msg.author.display_avatar.url) if msg.author.display_avatar else None,
+                    "bot": msg.author.bot
+                },
+                "timestamp": msg.created_at.isoformat(),
+                "embeds": [
+                    {
+                        "title": e.title,
+                        "description": e.description,
+                        "color": e.color.value if e.color else None
+                    } for e in msg.embeds
+                ] if msg.embeds else []
+            })
+        return web.json_response({"messages": messages})
+    except Exception as e:
+        return web.json_response({"error": f"Failed to fetch messages: {str(e)}"}, status=500)
+
 async def handle_send_message(request):
     verify_jwt(request)
     bot = request.app["bot"]
@@ -220,7 +262,7 @@ async def handle_send_message(request):
 
     if not channel_id:
         return web.json_response({"error": "channel_id is required"}, status=400)
-    
+
     try:
         channel = bot.get_channel(int(channel_id))
         if not channel:
@@ -397,6 +439,7 @@ def setup_api_server(bot):
         ("GET", "/api/auth/me", handle_auth_me),
         ("GET", "/api/status", handle_status),
         ("GET", "/api/guilds", handle_guilds),
+        ("GET", "/api/messages", handle_get_messages),
         ("POST", "/api/messages/send", handle_send_message),
         ("GET", "/api/warnings", handle_warnings),
         ("POST", "/api/warnings/clear", handle_warnings_clear),
