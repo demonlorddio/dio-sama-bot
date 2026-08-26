@@ -1,4 +1,4 @@
-﻿import os
+import os
 import time
 import logging
 import asyncio
@@ -50,6 +50,11 @@ def get_allowed_admins():
     raw = os.getenv("ALLOWED_ADMIN_IDS", "")
     return [x.strip() for x in raw.split(",") if x.strip()]
 
+def get_cors_frontend_url():
+    cors = os.getenv("CORS_ORIGIN", "http://localhost:3000")
+    origins = [x.strip() for x in cors.split(",") if x.strip()]
+    return origins[0] if origins else "http://localhost:3000"
+
 def create_jwt(user_data):
     secret = os.getenv("JWT_SECRET", "super_secret_jwt_key_change_in_production")
     payload = {
@@ -78,15 +83,32 @@ async def handle_health(request):
 async def handle_auth_login(request):
     client_id = os.getenv("DISCORD_CLIENT_ID", "")
     redirect_uri = os.getenv("DISCORD_REDIRECT_URI", "")
+    
+    if not client_id or not redirect_uri:
+        return web.json_response({
+            "error": "Bot OAuth configuration missing. Please set DISCORD_CLIENT_ID and DISCORD_REDIRECT_URI in environment variables."
+        }, status=500)
+
     scope = "identify"
     discord_auth_url = f"https://discord.com/api/oauth2/authorize?client_id={client_id}&redirect_uri={redirect_uri}&response_type=code&scope={scope}"
-    return web.json_response({"url": discord_auth_url})
+    
+    # Redirect browser directly to Discord OAuth page
+    raise web.HTTPFound(discord_auth_url)
 
 async def handle_auth_callback(request):
-    data = await request.json()
-    code = data.get("code")
+    frontend_url = get_cors_frontend_url()
+
+    # Extract code from query params (browser redirect) or JSON body
+    code = request.query.get("code")
+    if not code and request.can_read_body:
+        try:
+            data = await request.json()
+            code = data.get("code")
+        except Exception:
+            pass
+
     if not code:
-        return web.json_response({"error": "Code parameter required"}, status=400)
+        raise web.HTTPFound(f"{frontend_url}/login?error=missing_code")
     
     client_id = os.getenv("DISCORD_CLIENT_ID", "")
     client_secret = os.getenv("DISCORD_CLIENT_SECRET", "")
@@ -105,30 +127,26 @@ async def handle_auth_callback(request):
     async with aiohttp.ClientSession() as session:
         async with session.post(token_url, data=payload, headers=headers) as resp:
             if resp.status != 200:
-                return web.json_response({"error": "Failed to exchange code for token"}, status=400)
+                logging.error(f"Failed to exchange Discord code: {await resp.text()}")
+                raise web.HTTPFound(f"{frontend_url}/login?error=auth_failed")
             tokens = await resp.json()
 
         access_token = tokens.get("access_token")
         async with session.get("https://discord.com/api/users/@me", headers={"Authorization": f"Bearer {access_token}"}) as user_resp:
             if user_resp.status != 200:
-                return web.json_response({"error": "Failed to fetch Discord user profile"}, status=400)
+                raise web.HTTPFound(f"{frontend_url}/login?error=auth_failed")
             user_data = await user_resp.json()
 
     user_id = str(user_data.get("id"))
     allowed_admins = get_allowed_admins()
     if allowed_admins and user_id not in allowed_admins:
-        return web.json_response({"error": "Unauthorized: Discord User ID is not an authorized bot admin"}, status=403)
+        logging.warning(f"Unauthorized login attempt by Discord ID: {user_id}")
+        raise web.HTTPFound(f"{frontend_url}/login?error=unauthorized")
 
     jwt_token = create_jwt(user_data)
-    return web.json_response({
-        "token": jwt_token,
-        "user": {
-            "id": user_id,
-            "username": user_data.get("username"),
-            "avatar": user_data.get("avatar"),
-            "global_name": user_data.get("global_name")
-        }
-    })
+    
+    # If request came via browser redirect, redirect back to Vercel dashboard with token
+    raise web.HTTPFound(f"{frontend_url}/login?token={jwt_token}")
 
 async def handle_auth_me(request):
     user = verify_jwt(request)
@@ -194,7 +212,7 @@ async def handle_send_message(request):
     data = await request.json()
 
     channel_id = data.get("channel_id")
-    content = data.get("content")
+    content = data.get("content") or data.get("message")
     embed_data = data.get("embed")
 
     if not channel_id:
@@ -220,7 +238,7 @@ async def handle_send_message(request):
 
     try:
         sent_msg = await channel.send(content=content, embed=embed)
-        return web.json_response({"success": True, "message_id": str(sent_msg.id)})
+        return web.json_response({"status": "success", "channel_id": str(channel_id), "message_id": str(sent_msg.id)})
     except Exception as e:
         return web.json_response({"error": f"Failed to send message: {str(e)}"}, status=500)
 
@@ -229,13 +247,17 @@ async def handle_warnings(request):
     import cmds
     warnings_store = getattr(cmds, "warnings", {})
     
-    serializable = {}
+    warnings_list = []
     for guild_id, users in warnings_store.items():
-        serializable[str(guild_id)] = {}
         for user_id, warn_list in users.items():
-            serializable[str(guild_id)][str(user_id)] = warn_list
+            for w in warn_list:
+                warnings_list.append({
+                    "user_id": str(user_id),
+                    "guild_id": str(guild_id),
+                    "reason": str(w) if not isinstance(w, dict) else w.get("reason", "Warning"),
+                })
 
-    return web.json_response({"warnings": serializable})
+    return web.json_response({"warnings": warnings_list})
 
 async def handle_warnings_clear(request):
     verify_jwt(request)
@@ -243,20 +265,21 @@ async def handle_warnings_clear(request):
     guild_id = data.get("guild_id")
     user_id = data.get("user_id")
 
-    if not guild_id or not user_id:
-        return web.json_response({"error": "guild_id and user_id required"}, status=400)
+    if not user_id:
+        return web.json_response({"error": "user_id required"}, status=400)
 
     import cmds
     warnings_store = getattr(cmds, "warnings", {})
 
-    g_id = int(guild_id)
     u_id = int(user_id)
+    cleared = False
 
-    if g_id in warnings_store and u_id in warnings_store[g_id]:
-        warnings_store[g_id][u_id] = []
-        return web.json_response({"success": True, "message": f"Warnings cleared for user {user_id}"})
-    
-    return web.json_response({"success": True, "message": "No warnings found to clear"})
+    for g_id in list(warnings_store.keys()):
+        if u_id in warnings_store[g_id]:
+            warnings_store[g_id][u_id] = []
+            cleared = True
+
+    return web.json_response({"status": "success", "message": f"Cleared warnings for {user_id}"})
 
 async def handle_moderation_action(request):
     verify_jwt(request)
@@ -264,12 +287,12 @@ async def handle_moderation_action(request):
     data = await request.json()
 
     guild_id = data.get("guild_id")
-    user_id = data.get("user_id")
+    user_id = data.get("target_id") or data.get("user_id")
     action = data.get("action")
     reason = data.get("reason", "Action requested via Admin Dashboard")
 
     if not guild_id or not user_id or not action:
-        return web.json_response({"error": "guild_id, user_id, and action are required"}, status=400)
+        return web.json_response({"error": "guild_id, user_id/target_id, and action are required"}, status=400)
 
     guild = bot.get_guild(int(guild_id))
     if not guild:
@@ -285,12 +308,12 @@ async def handle_moderation_action(request):
             if not member:
                 return web.json_response({"error": "Member not in guild"}, status=404)
             await member.kick(reason=reason)
-            return web.json_response({"success": True, "message": f"Kicked {member.name}"})
+            return web.json_response({"status": "success", "message": f"Kicked {member.name}"})
 
         elif action == "ban":
             user = member or await bot.fetch_user(int(user_id))
             await guild.ban(user, reason=reason)
-            return web.json_response({"success": True, "message": f"Banned {user.name}"})
+            return web.json_response({"status": "success", "message": f"Banned {user.name}"})
 
         elif action in ["chamari", "unchamari"]:
             role = discord.utils.get(guild.roles, name="chamari")
@@ -301,10 +324,10 @@ async def handle_moderation_action(request):
 
             if action == "chamari":
                 await member.add_roles(role, reason=reason)
-                return web.json_response({"success": True, "message": f"Jailed (chamari) {member.name}"})
+                return web.json_response({"status": "success", "message": f"Jailed (chamari) {member.name}"})
             else:
                 await member.remove_roles(role, reason=reason)
-                return web.json_response({"success": True, "message": f"Unjailed {member.name}"})
+                return web.json_response({"status": "success", "message": f"Unjailed {member.name}"})
 
         else:
             return web.json_response({"error": f"Unknown action: {action}"}, status=400)
@@ -321,7 +344,7 @@ async def handle_system_restart(request):
         os._exit(0)
 
     asyncio.create_task(_do_restart())
-    return web.json_response({"success": True, "message": "Bot process restarting..."})
+    return web.json_response({"status": "success", "message": "Bot process restarting..."})
 
 async def handle_ws_logs(request):
     ws = web.WebSocketResponse()
@@ -366,6 +389,7 @@ def setup_api_server(bot):
     routes = [
         ("GET", "/", handle_health),
         ("GET", "/api/auth/login", handle_auth_login),
+        ("GET", "/api/auth/callback", handle_auth_callback),
         ("POST", "/api/auth/callback", handle_auth_callback),
         ("GET", "/api/auth/me", handle_auth_me),
         ("GET", "/api/status", handle_status),
