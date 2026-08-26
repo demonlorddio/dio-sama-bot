@@ -16,6 +16,7 @@ import random
 import discord
 from discord.ext import commands
 import asyncio
+from game_renderer import GameState, render_to_bytes
 
 NARRATION_TTL = 4.0
 INTRO_TTL = 4.0
@@ -278,66 +279,51 @@ async def play_buckshot_online(ctx, opponent: discord.Member):
     def opponent_of(key):
         return 'p2' if key == 'p1' else 'p1'
 
-    def build_status_embed(current_key):
-        max_hp = max_hp_for_round(round_num)
-        name1 = players['p1'].display_name
-        name2 = players['p2'].display_name
-        turn_name = players[current_key].display_name
-        embed = discord.Embed(
-            title=f"BUCKSHOT ROULETTE — Round {round_num}/3 — {turn_name}'s turn",
-            color=discord.Color.dark_red(),
-        )
-        embed.add_field(
-            name="HP",
-            value=(
-                f"**{name1}** `{hp_bar(p1_hp, max_hp)}` {p1_hp}/{max_hp}\n"
-                f"**{name2}** `{hp_bar(p2_hp, max_hp)}` {p2_hp}/{max_hp}"
-            ),
-            inline=False,
-        )
-        embed.add_field(
-            name="Cylinder (next on the right)",
-            value=chamber_visual(chambers, revealed),
-            inline=False,
-        )
-        pp1 = " ".join(POWERUP_EMOJI[i] for i in p1_powerups) or "—"
-        pp2 = " ".join(POWERUP_EMOJI[i] for i in p2_powerups) or "—"
-        flags = []
-        if p1_knife_active:
-            flags.append(f"🔪 {name1}'s next live shot deals **2**")
-        if p2_knife_active:
-            flags.append(f"🔪 {name2}'s next live shot deals **2**")
-        if p1_cuffs_on_p2:
-            flags.append(f"⛓️ {name2} skips **{p1_cuffs_on_p2}** turn(s)")
-        if p2_cuffs_on_p1:
-            flags.append(f"⛓️ {name1} skips **{p2_cuffs_on_p1}** turn(s)")
-        flag_text = "\n".join(flags)
-        embed.add_field(
-            name=f"Inventory ({name1}: {pp1} / {name2}: {pp2})",
-            value=flag_text or "—",
-            inline=False,
-        )
-        embed.set_footer(
-            text="🔍 peek current · 📱 reveal random · 🚬 +1HP · 🍺 eject · 🔪 x2 live · ⛓️ skip · 🪚 shuffle"
-        )
-        return embed
+    def build_game_state(current_key):
+        """Build a GameState object for the image renderer."""
+        gs = GameState()
+        gs.round_num = round_num
+        gs.max_rounds = 3
+        gs.current_turn = players[current_key].display_name
+        gs.p1_name = players['p1'].display_name
+        gs.p1_hp = p1_hp
+        gs.p1_max_hp = max_hp_for_round(round_num)
+        gs.p1_powerups = list(p1_powerups)
+        gs.p1_knife_active = p1_knife_active
+        gs.p2_name = players['p2'].display_name
+        gs.p2_hp = p2_hp
+        gs.p2_max_hp = max_hp_for_round(round_num)
+        gs.p2_powerups = list(p2_powerups)
+        gs.p2_knife_active = p2_knife_active
+        gs.chambers = list(chambers)
+        gs.revealed = list(revealed)
+        gs.p1_cuffs_on_p2 = p1_cuffs_on_p2
+        gs.p2_cuffs_on_p1 = p2_cuffs_on_p1
+        return gs
 
     async def safe_edit_status(current_key):
         nonlocal status_msg
-        new_embed = build_status_embed(current_key)
+        gs = build_game_state(current_key)
+        buf = render_to_bytes(gs)
+        file = discord.File(buf, filename="board.png")
+        embed = discord.Embed(
+            color=discord.Color.dark_red(),
+            title=f"Round {round_num}/3 — {players[current_key].display_name}'s turn",
+        )
+        embed.set_image(url="attachment://board.png")
         if status_msg is None:
-            status_msg = await ctx.send(embed=new_embed)
+            status_msg = await ctx.send(embed=embed, file=file)
             return
         try:
-            await status_msg.edit(embed=new_embed)
+            await status_msg.edit(embed=embed, attachments=[file])
         except discord.NotFound:
-            status_msg = await ctx.send(embed=new_embed)
+            status_msg = await ctx.send(embed=embed, file=file)
         except discord.HTTPException:
             await asyncio.sleep(1.2)
             try:
-                await status_msg.edit(embed=new_embed)
+                await status_msg.edit(embed=embed, attachments=[file])
             except discord.NotFound:
-                status_msg = await ctx.send(embed=new_embed)
+                status_msg = await ctx.send(embed=embed, file=file)
 
     # =======================================================================
     # Inner helpers
