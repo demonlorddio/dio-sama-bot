@@ -155,7 +155,7 @@ async def handle_auth_me(request):
 async def handle_status(request):
     verify_jwt(request)
     bot = request.app["bot"]
-    
+
     uptime = time.time() - START_TIME
     ping_ms = round(bot.latency * 1000, 2) if bot.latency else 0
     process = psutil.Process(os.getpid())
@@ -168,17 +168,20 @@ async def handle_status(request):
     cogs_loaded = list(bot.cogs.keys())
 
     return web.json_response({
-        "status": "online",
-        "bot_user": str(bot.user) if bot.user else "Connecting...",
-        "bot_avatar": str(bot.user.display_avatar.url) if bot.user and bot.user.display_avatar else None,
-        "uptime_seconds": round(uptime, 2),
-        "ping_ms": ping_ms,
-        "ram_mb": ram_mb,
-        "cpu_percent": cpu_percent,
-        "guild_count": guild_count,
-        "total_members": total_members,
-        "voice_connections": voice_connections,
-        "cogs": cogs_loaded
+        "bot": {
+            "name": str(bot.user) if bot.user else "Dio-Sama",
+            "id": str(bot.user.id) if bot.user else "",
+            "status": "online",
+            "latency_ms": ping_ms,
+            "uptime_seconds": round(uptime, 2),
+            "cogs": cogs_loaded,
+            "guild_count": guild_count,
+            "member_count": total_members
+        },
+        "system": {
+            "memory_mb": ram_mb,
+            "cpu_percent": cpu_percent
+        }
     })
 
 async def handle_guilds(request):
