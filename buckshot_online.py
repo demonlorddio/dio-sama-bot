@@ -483,9 +483,9 @@ async def play_buckshot_online(ctx, opponent: discord.Member):
             title="BUCKSHOT ROULETTE — ONLINE",
             description=(
                 f"**{ctx.author.mention}** vs **{opponent.mention}**\n"
-                "3 rounds. Survive.\n\n"
+                "Best of 3 rounds. First to win 2 takes the match.\n\n"
                 "The cylinder is **anonymous** — use 🔍 magnifier or 📱 phone to reveal shells.\n\n"
-                "First to 0 HP at end of round loses."
+                "First to 0 HP at end of round loses that round."
             ),
             color=discord.Color.dark_red(),
         ),
@@ -495,9 +495,10 @@ async def play_buckshot_online(ctx, opponent: discord.Member):
 
     # ----- Round loop -------------------------------------------------------
     current_key = 'p1'  # player 1 always starts
-    round_over = False
+    p1_round_wins = 0
+    p2_round_wins = 0
 
-    while round_num <= 3 and not round_over:
+    while round_num <= 3:
         max_hp = max_hp_for_round(round_num)
         p1_hp = max_hp
         p2_hp = max_hp
@@ -622,24 +623,50 @@ async def play_buckshot_online(ctx, opponent: discord.Member):
 
         # ----- End of round ----------------------------------------------
         if p1_hp <= 0:
-            winner = players['p2'].display_name
-            loser = players['p1'].display_name
+            round_winner_key = 'p2'
+            p2_round_wins += 1
         elif p2_hp <= 0:
-            winner = players['p1'].display_name
-            loser = players['p2'].display_name
+            round_winner_key = 'p1'
+            p1_round_wins += 1
         else:
-            break
-
-        if p1_hp <= 0 or p2_hp <= 0:
+            # Timed out / drew — no round win awarded
             await ctx.send(
                 embed=discord.Embed(
-                    title=f"💀 {loser} lost round {round_num}.",
-                    description=f"{winner} wins the round!",
-                    color=discord.Color.dark_red(),
+                    title=f"Round {round_num} — Draw!",
+                    description="Both players survived — no round win.",
+                    color=discord.Color.greyple(),
                 ),
             )
             await safe_edit_status(current_key)
-            round_over = True
+            round_num += 1
+            if round_num > 3:
+                break
+            continue
+
+        winner_name = players[round_winner_key].display_name
+        loser_name = players[opponent_of(round_winner_key)].display_name
+        await ctx.send(
+            embed=discord.Embed(
+                title=f"💀 {loser_name} lost round {round_num}.",
+                description=(
+                    f"{winner_name} wins the round!\n"
+                    f"**Score:** {players['p1'].display_name} {p1_round_wins} — {p2_round_wins} {players['p2'].display_name}"
+                ),
+                color=discord.Color.dark_red(),
+            ),
+        )
+        await safe_edit_status(current_key)
+
+        # Check if someone won the match (best of 3)
+        if p1_round_wins >= 2 or p2_round_wins >= 2:
+            match_winner = players['p1'].display_name if p1_round_wins >= 2 else players['p2'].display_name
+            await ctx.send(
+                embed=discord.Embed(
+                    title=f"🏆 {match_winner} wins the match!",
+                    description=f"Final score: {players['p1'].display_name} {p1_round_wins} — {p2_round_wins} {players['p2'].display_name}",
+                    color=discord.Color.gold(),
+                ),
+            )
             break
 
         round_num += 1
@@ -647,18 +674,30 @@ async def play_buckshot_online(ctx, opponent: discord.Member):
             break
         await ctx.send(
             embed=discord.Embed(
-                title=f"🏆 Round {round_num - 1} won!",
-                description=f"Round {round_num} — HP goes to {max_hp_for_round(round_num)}.",
+                title=f"Round {round_num} coming up!",
+                description=(
+                    f"**Score:** {players['p1'].display_name} {p1_round_wins} — {p2_round_wins} {players['p2'].display_name}\n"
+                    f"HP goes to {max_hp_for_round(round_num)}."
+                ),
                 color=discord.Color.green(),
             ),
         )
 
     # ----- Finale ----------------------------------------------------------
-    if not round_over:
+    if p1_round_wins == p2_round_wins:
         await ctx.send(
             embed=discord.Embed(
-                title="🎉 GAME OVER — All 3 rounds played!",
-                description="Both players survived all rounds!",
+                title="🤝 It's a tie!",
+                description=f"Final score: {players['p1'].display_name} {p1_round_wins} — {p2_round_wins} {players['p2'].display_name}",
+                color=discord.Color.gold(),
+            ),
+        )
+    elif p1_round_wins != p2_round_wins and p1_round_wins < 2 and p2_round_wins < 2:
+        match_winner = players['p1'].display_name if p1_round_wins > p2_round_wins else players['p2'].display_name
+        await ctx.send(
+            embed=discord.Embed(
+                title=f"🏆 {match_winner} wins by score!",
+                description=f"Final score: {players['p1'].display_name} {p1_round_wins} — {p2_round_wins} {players['p2'].display_name}",
                 color=discord.Color.gold(),
             ),
         )
