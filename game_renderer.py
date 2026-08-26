@@ -222,21 +222,22 @@ def render_game_board(state: GameState) -> Image.Image:
     # ---- Dealer power-ups (scattered top area) ----------------------------
     if state.p2_powerups:
         positions = _scatter_positions(
-            len(state.p2_powerups), 30, 50, 760, 100, 80, 60, seed=42
+            len(state.p2_powerups), 30, 50, 760, 110, 90, 70, seed=42
         )
         for item, (px, py) in zip(state.p2_powerups, positions):
-            # Try loading image, fallback to card
-            img_asset = _load_asset(f"{item}.png", "powerups", (64, 64))
+            # Always draw card background first
+            _draw_rounded_rect(draw, (px, py, px + 90, py + 70), 8,
+                               DEALER_CARD_BG, DEALER_CARD_BORDER, 2)
+            # Try loading image asset
+            img_asset = _load_asset(f"{item}.png", "powerups", (72, 72))
             if img_asset is not None:
-                img.paste(img_asset, (px + 8, py - 2), img_asset)
+                img.paste(img_asset, (px + 9, py - 1), img_asset)
             else:
-                _draw_rounded_rect(draw, (px, py, px + 80, py + 60), 6,
-                                   DEALER_CARD_BG, DEALER_CARD_BORDER, 2)
-                draw.text((px + 40, py + 25), item[:6].upper(),
+                draw.text((px + 45, py + 30), item[:7].upper(),
                           fill=DEALER_CARD_TEXT, font=font_card, anchor="mm")
-                if item == "knife" and state.p2_knife_active:
-                    draw.text((px + 40, py + 45), "ACTIVE",
-                              fill=TEXT_YELLOW, font=font_card, anchor="mm")
+            if item == "knife" and state.p2_knife_active:
+                draw.text((px + 45, py + 52), "ACTIVE",
+                          fill=TEXT_YELLOW, font=font_card, anchor="mm")
 
     # ---- Center: Shotgun --------------------------------------------------
     center_y = HEIGHT // 2 - 30
@@ -306,20 +307,22 @@ def render_game_board(state: GameState) -> Image.Image:
     # ---- Player power-ups (scattered bottom area) -------------------------
     if state.p1_powerups:
         positions = _scatter_positions(
-            len(state.p1_powerups), 30, HEIGHT - 185, 760, 100, 80, 60, seed=99
+            len(state.p1_powerups), 30, HEIGHT - 185, 760, 110, 90, 70, seed=99
         )
         for item, (px, py) in zip(state.p1_powerups, positions):
-            img_asset = _load_asset(f"{item}.png", "powerups", (64, 64))
+            # Always draw card background first
+            _draw_rounded_rect(draw, (px, py, px + 90, py + 70), 8,
+                               PLAYER_CARD_BG, PLAYER_CARD_BORDER, 2)
+            # Try loading image asset
+            img_asset = _load_asset(f"{item}.png", "powerups", (72, 72))
             if img_asset is not None:
-                img.paste(img_asset, (px + 8, py - 2), img_asset)
+                img.paste(img_asset, (px + 9, py - 1), img_asset)
             else:
-                _draw_rounded_rect(draw, (px, py, px + 80, py + 60), 6,
-                                   PLAYER_CARD_BG, PLAYER_CARD_BORDER, 2)
-                draw.text((px + 40, py + 25), item[:6].upper(),
+                draw.text((px + 45, py + 30), item[:7].upper(),
                           fill=PLAYER_CARD_TEXT, font=font_card, anchor="mm")
-                if item == "knife" and state.p1_knife_active:
-                    draw.text((px + 40, py + 45), "ACTIVE",
-                              fill=TEXT_YELLOW, font=font_card, anchor="mm")
+            if item == "knife" and state.p1_knife_active:
+                draw.text((px + 45, py + 52), "ACTIVE",
+                          fill=TEXT_YELLOW, font=font_card, anchor="mm")
 
     # Player label (bottom center)
     draw.text((410, HEIGHT - 30), f"▴ {state.p1_name}", fill=TEXT_CYAN, font=font_name, anchor="mm")
